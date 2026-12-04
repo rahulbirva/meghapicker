@@ -327,6 +327,9 @@ export default function Lightbox({ matches, currentIndex, onClose, onNavigate })
             onError={() => setImgStatus('error')}
             style={{
               transform: dragX !== 0 ? `translate3d(${dragX}px, 0, 0)` : undefined,
+              touchAction: 'none',
+              WebkitUserDrag: 'none',
+              WebkitTouchCallout: 'none',
             }}
             className={`max-h-full max-w-full object-contain rounded-lg border border-white/15 bg-black/40 select-none ${
               isDragging ? '' : 'transition-[transform,opacity] duration-200 ease-out'

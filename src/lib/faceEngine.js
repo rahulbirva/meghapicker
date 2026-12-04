@@ -74,6 +74,35 @@ async function fetchModelBytes(url) {
   return new Uint8Array(await res.arrayBuffer());
 }
 
+function disposeOutputs(outputs) {
+  if (!outputs || typeof outputs !== 'object') return;
+  for (const key of Object.keys(outputs)) {
+    try {
+      outputs[key]?.dispose?.();
+    } catch {
+      // Ignore disposal errors
+    }
+  }
+}
+
+function resetEngineSessions() {
+  const prev = engineState;
+  engineState = null;
+  loadPromise = null;
+  if (prev) {
+    try {
+      prev.detSession?.release?.();
+    } catch {
+      // Ignore session release errors
+    }
+    try {
+      prev.recSession?.release?.();
+    } catch {
+      // Ignore session release errors
+    }
+  }
+}
+
 function getReusableCanvas(existing, size) {
   let canvas = existing;
   if (!canvas) {
@@ -131,7 +160,13 @@ export async function loadFaceEngine(onStage) {
             new Float32Array(3 * ARCFACE_INPUT_SIZE * ARCFACE_INPUT_SIZE),
             [1, 3, ARCFACE_INPUT_SIZE, ARCFACE_INPUT_SIZE]
           );
-          await recSession.run({ [recSession.inputNames[0]]: dummyRec });
+          let warmupOut = null;
+          try {
+            warmupOut = await recSession.run({ [recSession.inputNames[0]]: dummyRec });
+          } finally {
+            dummyRec.dispose?.();
+            disposeOutputs(warmupOut);
+          }
         });
       } catch {
         // Warmup failure is non-fatal
@@ -178,148 +213,172 @@ export async function detectFacesWithDescriptors(
     return [];
   }
 
-  const { detSession, recSession } = await loadFaceEngine();
+  async function runOnce() {
+    const { detSession, recSession } = await loadFaceEngine();
 
-  return runSerialized(async () => {
-    // 1. Top-left aspect-preserving resize onto 640x640 black canvas (exact SCRFD protocol)
-    detCanvas = getReusableCanvas(detCanvas, SCRFD_INPUT_SIZE);
-    const detCtx = detCanvas.getContext('2d', { willReadFrequently: true });
-    if (!detCtx) {
-      throw new Error('Could not acquire 2D canvas context for face detection');
-    }
+    return runSerialized(async () => {
+      // 1. Top-left aspect-preserving resize onto 640x640 black canvas (exact SCRFD protocol)
+      detCanvas = getReusableCanvas(detCanvas, SCRFD_INPUT_SIZE);
+      const detCtx = detCanvas.getContext('2d', { willReadFrequently: true });
+      if (!detCtx) {
+        throw new Error('Could not acquire 2D canvas context for face detection');
+      }
 
-    const detScale = Math.min(SCRFD_INPUT_SIZE / srcW, SCRFD_INPUT_SIZE / srcH);
-    const drawW = Math.max(1, Math.round(srcW * detScale));
-    const drawH = Math.max(1, Math.round(srcH * detScale));
+      const detScale = Math.min(SCRFD_INPUT_SIZE / srcW, SCRFD_INPUT_SIZE / srcH);
+      const drawW = Math.max(1, Math.round(srcW * detScale));
+      const drawH = Math.max(1, Math.round(srcH * detScale));
 
-    detCtx.fillStyle = '#000000';
-    detCtx.fillRect(0, 0, SCRFD_INPUT_SIZE, SCRFD_INPUT_SIZE);
-    detCtx.imageSmoothingEnabled = true;
-    detCtx.imageSmoothingQuality = 'high';
-    detCtx.drawImage(input, 0, 0, srcW, srcH, 0, 0, drawW, drawH);
+      detCtx.fillStyle = '#000000';
+      detCtx.fillRect(0, 0, SCRFD_INPUT_SIZE, SCRFD_INPUT_SIZE);
+      detCtx.imageSmoothingEnabled = true;
+      detCtx.imageSmoothingQuality = 'high';
+      detCtx.drawImage(input, 0, 0, srcW, srcH, 0, 0, drawW, drawH);
 
-    const detRgba = detCtx.getImageData(0, 0, SCRFD_INPUT_SIZE, SCRFD_INPUT_SIZE).data;
-    const detFloat = rgbaToNchwFloat32(
-      detRgba,
-      SCRFD_INPUT_SIZE,
-      SCRFD_INPUT_SIZE,
-      127.5,
-      128.0
-    );
-    const detTensor = new ort.Tensor('float32', detFloat, [
-      1,
-      3,
-      SCRFD_INPUT_SIZE,
-      SCRFD_INPUT_SIZE,
-    ]);
+      const detRgba = detCtx.getImageData(0, 0, SCRFD_INPUT_SIZE, SCRFD_INPUT_SIZE).data;
+      const detFloat = rgbaToNchwFloat32(
+        detRgba,
+        SCRFD_INPUT_SIZE,
+        SCRFD_INPUT_SIZE,
+        127.5,
+        128.0
+      );
+      const detTensor = new ort.Tensor('float32', detFloat, [
+        1,
+        3,
+        SCRFD_INPUT_SIZE,
+        SCRFD_INPUT_SIZE,
+      ]);
 
-    const detOutputs = await detSession.run({
-      [detSession.inputNames[0]]: detTensor,
-    });
+      let detOutputs = null;
+      let faces = [];
+      try {
+        detOutputs = await detSession.run({
+          [detSession.inputNames[0]]: detTensor,
+        });
 
-    const faces = decodeScrfdOutputs(detOutputs, detSession.outputNames, {
-      inputSize: SCRFD_INPUT_SIZE,
-      scale: detScale,
-      minConfidence,
-      iouThreshold: 0.4,
-      maxResults,
-    });
+        faces = decodeScrfdOutputs(detOutputs, detSession.outputNames, {
+          inputSize: SCRFD_INPUT_SIZE,
+          scale: detScale,
+          minConfidence,
+          iouThreshold: 0.4,
+          maxResults,
+        });
+      } finally {
+        detTensor.dispose?.();
+        disposeOutputs(detOutputs);
+      }
 
-    if (faces.length === 0) {
-      return [];
-    }
+      if (faces.length === 0) {
+        return [];
+      }
 
-    // 2. Align each detected face onto 112x112 chip and extract 512-D ArcFace descriptor
-    chipCanvas = getReusableCanvas(chipCanvas, ARCFACE_INPUT_SIZE);
-    const chipCtx = chipCanvas.getContext('2d', { willReadFrequently: true });
-    if (!chipCtx) {
-      throw new Error('Could not acquire 2D canvas context for face alignment');
-    }
+      // 2. Align each detected face onto 112x112 chip and extract 512-D ArcFace descriptor
+      chipCanvas = getReusableCanvas(chipCanvas, ARCFACE_INPUT_SIZE);
+      const chipCtx = chipCanvas.getContext('2d', { willReadFrequently: true });
+      if (!chipCtx) {
+        throw new Error('Could not acquire 2D canvas context for face alignment');
+      }
 
-    const recInputName = recSession.inputNames[0];
-    const recOutputName = recSession.outputNames[0];
-    const results = [];
+      const recInputName = recSession.inputNames[0];
+      const recOutputName = recSession.outputNames[0];
+      const results = [];
 
-    for (let i = 0; i < faces.length; i++) {
-      const face = faces[i];
-      const transform = face.landmarks
-        ? estimateSimilarityTransform2D(face.landmarks, ARCFACE_DST)
-        : null;
+      for (let i = 0; i < faces.length; i++) {
+        const face = faces[i];
+        const transform = face.landmarks
+          ? estimateSimilarityTransform2D(face.landmarks, ARCFACE_DST)
+          : null;
 
-      chipCtx.setTransform(1, 0, 0, 1, 0, 0);
-      chipCtx.fillStyle = '#000000';
-      chipCtx.fillRect(0, 0, ARCFACE_INPUT_SIZE, ARCFACE_INPUT_SIZE);
-      chipCtx.imageSmoothingEnabled = true;
-      chipCtx.imageSmoothingQuality = 'high';
-
-      if (transform) {
-        chipCtx.setTransform(
-          transform.a,
-          transform.b,
-          -transform.b,
-          transform.a,
-          transform.tx,
-          transform.ty
-        );
-        chipCtx.drawImage(input, 0, 0);
         chipCtx.setTransform(1, 0, 0, 1, 0, 0);
-      } else {
-        const bx = Math.max(0, face.box.x);
-        const by = Math.max(0, face.box.y);
-        const bw = Math.min(srcW - bx, face.box.width);
-        const bh = Math.min(srcH - by, face.box.height);
-        if (bw <= 1 || bh <= 1) continue;
-        chipCtx.drawImage(
-          input,
-          bx,
-          by,
-          bw,
-          bh,
+        chipCtx.fillStyle = '#000000';
+        chipCtx.fillRect(0, 0, ARCFACE_INPUT_SIZE, ARCFACE_INPUT_SIZE);
+        chipCtx.imageSmoothingEnabled = true;
+        chipCtx.imageSmoothingQuality = 'high';
+
+        if (transform) {
+          chipCtx.setTransform(
+            transform.a,
+            transform.b,
+            -transform.b,
+            transform.a,
+            transform.tx,
+            transform.ty
+          );
+          chipCtx.drawImage(input, 0, 0);
+          chipCtx.setTransform(1, 0, 0, 1, 0, 0);
+        } else {
+          const bx = Math.max(0, face.box.x);
+          const by = Math.max(0, face.box.y);
+          const bw = Math.min(srcW - bx, face.box.width);
+          const bh = Math.min(srcH - by, face.box.height);
+          if (bw <= 1 || bh <= 1) continue;
+          chipCtx.drawImage(
+            input,
+            bx,
+            by,
+            bw,
+            bh,
+            0,
+            0,
+            ARCFACE_INPUT_SIZE,
+            ARCFACE_INPUT_SIZE
+          );
+        }
+
+        const chipRgba = chipCtx.getImageData(
           0,
           0,
           ARCFACE_INPUT_SIZE,
           ARCFACE_INPUT_SIZE
+        ).data;
+        const chipFloat = rgbaToNchwFloat32(
+          chipRgba,
+          ARCFACE_INPUT_SIZE,
+          ARCFACE_INPUT_SIZE,
+          127.5,
+          127.5
         );
+        const recTensor = new ort.Tensor('float32', chipFloat, [
+          1,
+          3,
+          ARCFACE_INPUT_SIZE,
+          ARCFACE_INPUT_SIZE,
+        ]);
+
+        let recOutputs = null;
+        try {
+          recOutputs = await recSession.run({ [recInputName]: recTensor });
+          const rawEmbedding = recOutputs[recOutputName]?.data;
+          const descriptor = l2Normalize(rawEmbedding, FACE_EMBEDDING_DIM);
+
+          if (descriptor) {
+            results.push({
+              detection: {
+                box: face.box,
+                score: face.score,
+              },
+              landmarks: face.landmarks,
+              descriptor,
+            });
+          }
+        } finally {
+          recTensor.dispose?.();
+          disposeOutputs(recOutputs);
+        }
       }
 
-      const chipRgba = chipCtx.getImageData(
-        0,
-        0,
-        ARCFACE_INPUT_SIZE,
-        ARCFACE_INPUT_SIZE
-      ).data;
-      const chipFloat = rgbaToNchwFloat32(
-        chipRgba,
-        ARCFACE_INPUT_SIZE,
-        ARCFACE_INPUT_SIZE,
-        127.5,
-        127.5
-      );
-      const recTensor = new ort.Tensor('float32', chipFloat, [
-        1,
-        3,
-        ARCFACE_INPUT_SIZE,
-        ARCFACE_INPUT_SIZE,
-      ]);
+      return results;
+    });
+  }
 
-      const recOutputs = await recSession.run({ [recInputName]: recTensor });
-      const rawEmbedding = recOutputs[recOutputName]?.data;
-      const descriptor = l2Normalize(rawEmbedding, FACE_EMBEDDING_DIM);
-
-      if (descriptor) {
-        results.push({
-          detection: {
-            box: face.box,
-            score: face.score,
-          },
-          landmarks: face.landmarks,
-          descriptor,
-        });
-      }
-    }
-
-    return results;
-  });
+  try {
+    return await runOnce();
+  } catch (err) {
+    // Recover automatically if a mobile browser reclaimed WASM session memory
+    console.warn('[faceEngine] Inference error, resetting ONNX sessions and retrying:', err);
+    resetEngineSessions();
+    return runOnce();
+  }
 }
 
 /**

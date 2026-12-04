@@ -9,15 +9,53 @@ import {
   loadFaceEngine,
 } from '../lib/faceEngine.js';
 
-const SCAN_FRAMES = 3;
-const FRAME_DELAY_MS = 120;
+const SCAN_FRAMES = 2;
+const FRAME_DELAY_MS = 100;
 const MAX_SCAN_FACES = 5;
 const MAX_SCAN_EDGE_PX = 640;
-const MIN_SCAN_CONFIDENCE = 0.48;
-const MIN_SCAN_FACE_PX = 36;
-const MIN_SCAN_FACE_RATIO = 0.06;
+const MIN_SCAN_CONFIDENCE = 0.42;
+const MIN_SCAN_FACE_PX = 24;
+const MIN_SCAN_FACE_RATIO = 0.04;
 const SAME_TRACK_COSINE = 0.45;
 const MAX_TRACK_CENTER_SHIFT = 0.28;
+const CAMERA_SWITCH_SETTLE_MS = 180;
+
+async function acquireCameraStream(facingMode) {
+  const attempts = [
+    {
+      video: {
+        facingMode: { exact: facingMode },
+        width: { ideal: 640 },
+        height: { ideal: 480 },
+      },
+      audio: false,
+    },
+    {
+      video: {
+        facingMode: { ideal: facingMode },
+        width: { ideal: 640 },
+        height: { ideal: 480 },
+      },
+      audio: false,
+    },
+    { video: true, audio: false },
+  ];
+
+  let lastErr = null;
+  for (let i = 0; i < attempts.length; i++) {
+    try {
+      return await navigator.mediaDevices.getUserMedia(attempts[i]);
+    } catch (err) {
+      lastErr = err;
+      const name = err?.name || '';
+      // Do not keep retrying if camera permission was explicitly denied
+      if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
+        throw err;
+      }
+    }
+  }
+  throw lastErr;
+}
 
 function HeartSvg({ className = 'w-4 h-4', filled = true }) {
   return (
@@ -101,13 +139,18 @@ export default function FaceScanner({
     };
   }, []);
 
-  // Request front camera and bind stream to <video>
+  const hasMountedCameraRef = useRef(false);
+
+  // Request camera and bind stream to <video>
   useEffect(() => {
     let active = true;
+    let readyTimer = null;
 
     async function startCamera() {
+      stopCameraTracks();
       setCameraError('');
       setCameraReady(false);
+      setScanError('');
 
       if (
         typeof navigator === 'undefined' ||
@@ -120,15 +163,15 @@ export default function FaceScanner({
         return;
       }
 
+      // Give mobile camera HAL time to release the previous lens when flipping or retrying
+      if (hasMountedCameraRef.current) {
+        await new Promise((resolve) => setTimeout(resolve, CAMERA_SWITCH_SETTLE_MS));
+        if (!active) return;
+      }
+      hasMountedCameraRef.current = true;
+
       try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: {
-            facingMode: { ideal: facingMode },
-            width: { ideal: 640 },
-            height: { ideal: 480 },
-          },
-          audio: false,
-        });
+        const stream = await acquireCameraStream(facingMode);
 
         if (!active) {
           stream.getTracks().forEach((track) => track.stop());
@@ -139,17 +182,32 @@ export default function FaceScanner({
         const videoEl = videoRef.current;
         if (videoEl) {
           videoEl.srcObject = stream;
-          // Play explicitly for mobile browsers that defer autoPlay
-          videoEl
-            .play()
-            .then(() => {
-              if (active && videoEl.readyState >= 2 && videoEl.videoWidth > 0) {
-                setCameraReady(true);
+          const checkReady = () => {
+            if (!active || !videoEl) return false;
+            if (videoEl.readyState >= 2 && videoEl.videoWidth > 0 && videoEl.videoHeight > 0) {
+              setCameraReady(true);
+              if (readyTimer) {
+                clearInterval(readyTimer);
+                readyTimer = null;
               }
-            })
-            .catch(() => {});
-          if (videoEl.readyState >= 2 && videoEl.videoWidth > 0) {
-            setCameraReady(true);
+              return true;
+            }
+            return false;
+          };
+
+          videoEl.play().then(checkReady).catch(() => {});
+          if (!checkReady()) {
+            readyTimer = setInterval(() => {
+              if (!active) {
+                clearInterval(readyTimer);
+                readyTimer = null;
+                return;
+              }
+              if (videoEl.paused) {
+                videoEl.play().catch(() => {});
+              }
+              checkReady();
+            }, 100);
           }
         }
       } catch (err) {
@@ -160,7 +218,7 @@ export default function FaceScanner({
             'Camera permission was denied. Allow camera access in your browser settings and tap Retry Camera.'
           );
         } else if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
-          setCameraError('No front camera was detected on this device.');
+          setCameraError('No camera was detected on this device.');
         } else if (name === 'NotReadableError' || name === 'TrackStartError') {
           setCameraError(
             'Your camera is currently in use by another app. Close the other app and tap Retry Camera.'
@@ -177,6 +235,10 @@ export default function FaceScanner({
 
     return () => {
       active = false;
+      if (readyTimer) {
+        clearInterval(readyTimer);
+        readyTimer = null;
+      }
       stopCameraTracks();
     };
   }, [cameraAttempt, facingMode, stopCameraTracks]);
@@ -194,6 +256,9 @@ export default function FaceScanner({
     }
 
     const videoEl = videoRef.current;
+    if (videoEl && videoEl.paused) {
+      await videoEl.play().catch(() => {});
+    }
     if (!videoEl || videoEl.readyState < 2 || videoEl.videoWidth === 0) {
       setScanError('Camera feed is not ready yet. Wait a moment and try again.');
       return;
@@ -504,6 +569,7 @@ export default function FaceScanner({
                 onLoadedData={handleVideoReady}
                 onCanPlay={handleVideoReady}
                 onPlaying={handleVideoReady}
+                onTimeUpdate={handleVideoReady}
                 style={{ transform: facingMode === 'user' ? 'scaleX(-1)' : 'none' }}
                 className={`w-full h-full object-cover transition-opacity duration-300 ${
                   cameraReady && !cameraError ? 'opacity-100' : 'opacity-0'
