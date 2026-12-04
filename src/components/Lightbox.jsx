@@ -19,16 +19,144 @@ function getPreviewUrl(id, retrySeed = 0) {
 export default function Lightbox({ matches, currentIndex, onClose, onNavigate }) {
   const [retrySeed, setRetrySeed] = useState(0);
   const [imgStatus, setImgStatus] = useState('loading');
-  const touchStartXRef = useRef(null);
+  const [dragX, setDragX] = useState(0);
+  const [isDragging, setIsDragging] = useState(false);
+
+  const stageRef = useRef(null);
+  const imgRef = useRef(null);
+  const gestureRef = useRef(null);
+  const wasSwipeRef = useRef(false);
 
   const current = matches[currentIndex];
   const hasPrev = currentIndex > 0;
   const hasNext = currentIndex < matches.length - 1;
+  const previewUrl = current ? getPreviewUrl(current.id, retrySeed) : '';
+
+  const navRef = useRef({ currentIndex, hasPrev, hasNext, onNavigate });
+  navRef.current = { currentIndex, hasPrev, hasNext, onNavigate };
 
   useEffect(() => {
     setImgStatus('loading');
     setRetrySeed(0);
+    setDragX(0);
+    setIsDragging(false);
+    gestureRef.current = null;
   }, [currentIndex, current?.id]);
+
+  // Immediately show already-preloaded / cached adjacent photos on swipe
+  useEffect(() => {
+    const el = imgRef.current;
+    if (el && el.complete && el.naturalWidth > 0) {
+      setImgStatus('loaded');
+    }
+  }, [previewUrl]);
+
+  // Native non-passive touch listeners so mobile browsers never cancel horizontal swipes
+  useEffect(() => {
+    const stageEl = stageRef.current;
+    if (!stageEl) return undefined;
+
+    function onTouchStart(e) {
+      if (e.touches.length !== 1) {
+        gestureRef.current = null;
+        setDragX(0);
+        setIsDragging(false);
+        return;
+      }
+      if (e.target instanceof Element && e.target.closest('button, a')) {
+        return;
+      }
+      const t = e.touches[0];
+      gestureRef.current = {
+        startX: t.clientX,
+        startY: t.clientY,
+        startTime: Date.now(),
+        lastDx: 0,
+        lock: null,
+      };
+    }
+
+    function onTouchMove(e) {
+      const g = gestureRef.current;
+      if (!g) return;
+
+      if (e.touches.length !== 1) {
+        gestureRef.current = null;
+        setDragX(0);
+        setIsDragging(false);
+        return;
+      }
+
+      const t = e.touches[0];
+      const dx = t.clientX - g.startX;
+      const dy = t.clientY - g.startY;
+
+      if (!g.lock) {
+        if (Math.hypot(dx, dy) < 8) return;
+        g.lock = Math.abs(dx) >= Math.abs(dy) ? 'x' : 'y';
+      }
+
+      if (g.lock !== 'x') return;
+
+      if (e.cancelable) {
+        e.preventDefault();
+      }
+
+      const { hasPrev: canPrev, hasNext: canNext } = navRef.current;
+      const atBoundary = (!canPrev && dx > 0) || (!canNext && dx < 0);
+      g.lastDx = dx;
+      setIsDragging(true);
+      setDragX(atBoundary ? dx * 0.25 : dx);
+    }
+
+    function onTouchFinish(e) {
+      const g = gestureRef.current;
+      gestureRef.current = null;
+      setIsDragging(false);
+      setDragX(0);
+
+      if (!g) return;
+
+      const t = e.changedTouches?.[0];
+      const endDx = t ? t.clientX - g.startX : g.lastDx;
+      const endDy = t ? t.clientY - g.startY : 0;
+      const dx = g.lock === 'x' ? g.lastDx || endDx : endDx;
+      const elapsed = Math.max(1, Date.now() - g.startTime);
+      const velocity = Math.abs(dx) / elapsed;
+
+      const isHorizontal =
+        g.lock === 'x' || (Math.abs(endDx) > 30 && Math.abs(endDx) > Math.abs(endDy) * 1.2);
+      if (!isHorizontal) return;
+
+      const triggered = Math.abs(dx) > 40 || (Math.abs(dx) > 25 && velocity > 0.35);
+      if (!triggered) return;
+
+      wasSwipeRef.current = true;
+      setTimeout(() => {
+        wasSwipeRef.current = false;
+      }, 180);
+
+      const { currentIndex: idx, hasPrev: canPrev, hasNext: canNext, onNavigate: go } =
+        navRef.current;
+      if (dx > 0 && canPrev) {
+        go(idx - 1);
+      } else if (dx < 0 && canNext) {
+        go(idx + 1);
+      }
+    }
+
+    stageEl.addEventListener('touchstart', onTouchStart, { passive: true });
+    stageEl.addEventListener('touchmove', onTouchMove, { passive: false });
+    stageEl.addEventListener('touchend', onTouchFinish, { passive: true });
+    stageEl.addEventListener('touchcancel', onTouchFinish, { passive: true });
+
+    return () => {
+      stageEl.removeEventListener('touchstart', onTouchStart);
+      stageEl.removeEventListener('touchmove', onTouchMove);
+      stageEl.removeEventListener('touchend', onTouchFinish);
+      stageEl.removeEventListener('touchcancel', onTouchFinish);
+    };
+  }, []);
 
   // Preload adjacent full previews for instant swipe/arrow navigation
   useEffect(() => {
@@ -65,7 +193,6 @@ export default function Lightbox({ matches, currentIndex, onClose, onNavigate })
     return null;
   }
 
-  const previewUrl = getPreviewUrl(current.id, retrySeed);
   const downloadUrl = `https://drive.google.com/uc?export=download&id=${encodeURIComponent(
     current.id
   )}`;
@@ -87,32 +214,12 @@ export default function Lightbox({ matches, currentIndex, onClose, onNavigate })
     }
   }
 
-  function handleTouchStart(e) {
-    touchStartXRef.current = e.changedTouches?.[0]?.clientX ?? null;
-  }
-
-  function handleTouchEnd(e) {
-    const startX = touchStartXRef.current;
-    const endX = e.changedTouches?.[0]?.clientX;
-    touchStartXRef.current = null;
-    if (typeof startX !== 'number' || typeof endX !== 'number') return;
-
-    const deltaX = endX - startX;
-    if (deltaX > 50 && hasPrev) {
-      onNavigate(currentIndex - 1);
-    } else if (deltaX < -50 && hasNext) {
-      onNavigate(currentIndex + 1);
-    }
-  }
-
   return (
     <div
       role="dialog"
       aria-modal="true"
       aria-label="Photo preview"
-      onTouchStart={handleTouchStart}
-      onTouchEnd={handleTouchEnd}
-      className="fixed inset-0 z-50 bg-[#1A080D]/95 flex flex-col"
+      className="fixed inset-0 z-50 bg-[#1A080D]/95 flex flex-col select-none"
     >
       {/* Top bar */}
       <div className="flex items-center justify-between gap-2 sm:gap-3 px-3 pt-[max(0.625rem,env(safe-area-inset-top))] pb-2.5 sm:px-4 sm:py-3 border-b border-[#F3D1D8] bg-white">
@@ -160,8 +267,11 @@ export default function Lightbox({ matches, currentIndex, onClose, onNavigate })
 
       {/* Main image stage */}
       <div
+        ref={stageRef}
+        style={{ touchAction: 'none' }}
         className="relative flex-1 flex items-center justify-center p-2 sm:p-8 overflow-hidden"
         onClick={(e) => {
+          if (wasSwipeRef.current) return;
           if (e.target === e.currentTarget) {
             onClose();
           }
@@ -207,14 +317,20 @@ export default function Lightbox({ matches, currentIndex, onClose, onNavigate })
           </div>
         ) : (
           <img
+            ref={imgRef}
+            key={previewUrl}
             src={previewUrl}
             alt={`Matched event photo ${currentIndex + 1}`}
             referrerPolicy="no-referrer"
+            draggable={false}
             onLoad={() => setImgStatus('loaded')}
             onError={() => setImgStatus('error')}
-            className={`max-h-full max-w-full object-contain rounded-lg border border-white/15 bg-black/40 transition-opacity duration-200 ${
-              imgStatus === 'loaded' ? 'opacity-100' : 'opacity-0'
-            }`}
+            style={{
+              transform: dragX !== 0 ? `translate3d(${dragX}px, 0, 0)` : undefined,
+            }}
+            className={`max-h-full max-w-full object-contain rounded-lg border border-white/15 bg-black/40 select-none ${
+              isDragging ? '' : 'transition-[transform,opacity] duration-200 ease-out'
+            } ${imgStatus === 'loaded' ? 'opacity-100' : 'opacity-0'}`}
           />
         )}
 
