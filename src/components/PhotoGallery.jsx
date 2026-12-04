@@ -293,9 +293,9 @@ export default function PhotoGallery({
   return (
     <div className="min-h-dvh w-full bg-[#FFFBFB] text-[#2A0D13] flex flex-col">
       {/* Sticky header */}
-      <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-[#F3D1D8] px-4 py-3 sm:px-6">
-        <div className="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 min-w-0">
+      <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-[#F3D1D8] px-3 pt-[max(0.625rem,env(safe-area-inset-top))] pb-2.5 sm:px-6 sm:py-3">
+        <div className="max-w-6xl mx-auto flex items-center justify-between gap-2 sm:gap-3">
+          <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
             <div className="w-8 h-8 rounded-full bg-[#FFF1F3] border border-[#F3D1D8] flex items-center justify-center text-[#C81E3A] shrink-0">
               <Heart className="w-4 h-4 fill-[#C81E3A]" aria-hidden="true" />
             </div>
@@ -303,13 +303,13 @@ export default function PhotoGallery({
               <p className="font-display text-sm sm:text-base font-semibold text-[#2A0D13] truncate">
                 Megha &amp; Shailendra
               </p>
-              <h1 className="text-xs font-medium text-[#784B54]">
+              <h1 className="text-[11px] sm:text-xs font-medium text-[#784B54] truncate">
                 <span className="font-semibold text-[#C81E3A]">
-                  {matches.length} {matches.length === 1 ? 'Photo' : 'Photos'} Found
+                  {matches.length} {matches.length === 1 ? 'Photo' : 'Photos'}
                 </span>
                 <span>
                   {' '}
-                  • {totalIndexed} indexed
+                  • {totalIndexed} total
                   {scannedFaces > 1
                     ? ` • ${scannedFaces} faces${matchMode === 'all' ? ' (together)' : ''}`
                     : ''}
@@ -318,13 +318,13 @@ export default function PhotoGallery({
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             {matches.length > 0 && (
               <button
                 type="button"
                 onClick={toggleSelectMode}
                 disabled={batchDownloading}
-                className={`min-h-[44px] px-4 border rounded-full text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed transition-colors ${
+                className={`min-h-[42px] sm:min-h-[44px] px-3 sm:px-4 border rounded-full text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed transition-colors whitespace-nowrap ${
                   selectMode
                     ? 'bg-[#FFF1F3] border-[#C81E3A] text-[#C81E3A]'
                     : 'bg-white hover:bg-[#FFF8F9] border-[#F3D1D8] text-[#2A0D13]'
@@ -338,18 +338,19 @@ export default function PhotoGallery({
             <button
               type="button"
               onClick={onScanAgain}
-              className="min-h-[44px] px-4 bg-[#C81E3A] hover:bg-[#A6162F] text-white font-semibold text-xs rounded-full flex items-center gap-1.5 cursor-pointer shadow-xs transition-colors"
+              className="min-h-[42px] sm:min-h-[44px] px-3 sm:px-4 bg-[#C81E3A] hover:bg-[#A6162F] text-white font-semibold text-xs rounded-full flex items-center gap-1.5 cursor-pointer shadow-xs transition-colors whitespace-nowrap"
             >
               <ScanFace className="w-4 h-4" />
-              <span>Scan Again</span>
+              <span className="sm:hidden">Scan</span>
+              <span className="hidden sm:inline">Scan Again</span>
             </button>
           </div>
         </div>
       </header>
 
       <main
-        className={`max-w-6xl w-full mx-auto flex-1 px-4 py-6 sm:px-6 ${
-          selectMode ? 'pb-36' : ''
+        className={`max-w-6xl w-full mx-auto flex-1 px-3 py-4 sm:px-6 sm:py-6 ${
+          selectMode ? 'pb-44 sm:pb-36' : 'pb-[max(1.5rem,env(safe-area-inset-bottom))]'
         }`}
       >
         {matches.length === 0 ? (
@@ -379,12 +380,12 @@ export default function PhotoGallery({
         ) : (
           <>
             {sortedMatches.length > 1 && (
-              <div className="flex flex-wrap items-center justify-between gap-2 mb-4 pb-3 border-b border-[#F3D1D8]">
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-3.5 sm:mb-4 pb-3 border-b border-[#F3D1D8]">
                 <div className="flex items-center gap-1.5 text-xs font-medium text-[#784B54]">
                   <Clock className="w-3.5 h-3.5 text-[#C81E3A]" aria-hidden="true" />
                   <span>Sort photos</span>
                 </div>
-                <div className="inline-flex rounded-full border border-[#F3D1D8] bg-[#FFF3F5] p-0.5">
+                <div className="grid grid-cols-3 w-full sm:w-auto sm:inline-flex rounded-full border border-[#F3D1D8] bg-[#FFF3F5] p-0.5">
                   {[
                     { id: 'oldest', label: 'Oldest First' },
                     { id: 'newest', label: 'Newest First' },
@@ -398,7 +399,7 @@ export default function PhotoGallery({
                         setLightboxIndex(null);
                       }}
                       aria-pressed={sortOrder === option.id}
-                      className={`min-h-[34px] px-3 rounded-full text-xs font-medium transition-colors cursor-pointer ${
+                      className={`min-h-[38px] sm:min-h-[34px] px-2 sm:px-3 rounded-full text-[11px] sm:text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
                         sortOrder === option.id
                           ? 'bg-[#C81E3A] text-white shadow-xs'
                           : 'text-[#784B54] hover:text-[#2A0D13]'
@@ -411,7 +412,7 @@ export default function PhotoGallery({
               </div>
             )}
 
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4">
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5 sm:gap-4">
               {visibleMatches.map((match, idx) => (
                 <PhotoCard
                   key={match.id}
@@ -445,16 +446,39 @@ export default function PhotoGallery({
 
       {/* Sticky bottom multi-select action bar */}
       {selectMode && matches.length > 0 && (
-        <div className="fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur-md border-t border-[#F3D1D8] shadow-[0_-10px_30px_-15px_rgba(200,30,58,0.18)] px-4 py-3 sm:px-6">
+        <div className="fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur-md border-t border-[#F3D1D8] shadow-[0_-10px_30px_-15px_rgba(200,30,58,0.18)] px-3 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6">
           <div className="max-w-6xl mx-auto flex flex-col gap-2">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <Heart className="w-3.5 h-3.5 text-[#C81E3A] fill-[#C81E3A]" aria-hidden="true" />
-                <span className="text-xs font-semibold text-[#2A0D13]">
-                  {batchDownloading
-                    ? `Starting download ${batchProgress.current} of ${batchProgress.total}...`
-                    : `${selectedIds.size} selected`}
-                </span>
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Heart className="w-3.5 h-3.5 text-[#C81E3A] fill-[#C81E3A]" aria-hidden="true" />
+                  <span className="text-xs font-semibold text-[#2A0D13]">
+                    {batchDownloading
+                      ? `Starting download ${batchProgress.current} of ${batchProgress.total}...`
+                      : `${selectedIds.size} selected`}
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-1.5 sm:hidden">
+                  <button
+                    type="button"
+                    onClick={allSelected ? handleClearSelection : handleSelectAll}
+                    disabled={batchDownloading}
+                    className="min-h-[38px] px-3 bg-white hover:bg-[#FFF8F9] disabled:opacity-50 border border-[#F3D1D8] text-[#2A0D13] font-semibold text-xs rounded-full flex items-center gap-1.5 cursor-pointer disabled:cursor-not-allowed"
+                  >
+                    <span>{allSelected ? 'Clear' : `All (${sortedMatches.length})`}</span>
+                  </button>
+                  {selectedIds.size > 0 && !allSelected && (
+                    <button
+                      type="button"
+                      onClick={handleClearSelection}
+                      disabled={batchDownloading}
+                      className="min-h-[38px] px-3 bg-white hover:bg-[#FFF8F9] disabled:opacity-50 border border-[#F3D1D8] text-[#784B54] font-medium text-xs rounded-full cursor-pointer disabled:cursor-not-allowed"
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
@@ -462,7 +486,7 @@ export default function PhotoGallery({
                   type="button"
                   onClick={allSelected ? handleClearSelection : handleSelectAll}
                   disabled={batchDownloading}
-                  className="min-h-[44px] px-3.5 bg-white hover:bg-[#FFF8F9] disabled:opacity-50 border border-[#F3D1D8] text-[#2A0D13] font-semibold text-xs rounded-full flex items-center gap-1.5 cursor-pointer disabled:cursor-not-allowed"
+                  className="hidden sm:flex min-h-[44px] px-3.5 bg-white hover:bg-[#FFF8F9] disabled:opacity-50 border border-[#F3D1D8] text-[#2A0D13] font-semibold text-xs rounded-full items-center gap-1.5 cursor-pointer disabled:cursor-not-allowed"
                 >
                   {allSelected ? (
                     <Square className="w-3.5 h-3.5 text-[#784B54]" />
@@ -477,7 +501,7 @@ export default function PhotoGallery({
                     type="button"
                     onClick={handleClearSelection}
                     disabled={batchDownloading}
-                    className="min-h-[44px] px-3.5 bg-white hover:bg-[#FFF8F9] disabled:opacity-50 border border-[#F3D1D8] text-[#784B54] font-medium text-xs rounded-full cursor-pointer disabled:cursor-not-allowed"
+                    className="hidden sm:inline-flex min-h-[44px] px-3.5 bg-white hover:bg-[#FFF8F9] disabled:opacity-50 border border-[#F3D1D8] text-[#784B54] font-medium text-xs rounded-full cursor-pointer disabled:cursor-not-allowed"
                   >
                     Clear
                   </button>
@@ -489,7 +513,7 @@ export default function PhotoGallery({
                     onClick={() => {
                       batchCancelRef.current = true;
                     }}
-                    className="min-h-[44px] px-4 bg-[#FFF1F3] hover:bg-[#FFE4E9] border border-[#F43F5E]/40 text-[#9F1239] font-semibold text-xs rounded-full cursor-pointer"
+                    className="w-full sm:w-auto min-h-[46px] sm:min-h-[44px] px-4 bg-[#FFF1F3] hover:bg-[#FFE4E9] border border-[#F43F5E]/40 text-[#9F1239] font-semibold text-xs rounded-full cursor-pointer"
                   >
                     Stop
                   </button>
@@ -498,7 +522,7 @@ export default function PhotoGallery({
                     type="button"
                     onClick={handleDownloadSelected}
                     disabled={selectedIds.size === 0}
-                    className="min-h-[44px] px-4 bg-[#C81E3A] hover:bg-[#A6162F] disabled:bg-[#F3D1D8] disabled:text-[#9F737C] text-white font-semibold text-xs rounded-full flex items-center gap-1.5 cursor-pointer disabled:cursor-not-allowed shadow-xs"
+                    className="w-full sm:w-auto min-h-[46px] sm:min-h-[44px] px-4 bg-[#C81E3A] hover:bg-[#A6162F] disabled:bg-[#F3D1D8] disabled:text-[#9F737C] text-white font-semibold text-xs rounded-full flex items-center justify-center gap-1.5 cursor-pointer disabled:cursor-not-allowed shadow-xs"
                   >
                     <Download className="w-4 h-4" />
                     <span>Download Selected ({selectedIds.size})</span>

@@ -10,6 +10,8 @@
     background-color: #fffbfb;
     color: #2a0d13;
     overflow-x: hidden;
+    overscroll-behavior-y: none;
+    -webkit-tap-highlight-color: transparent;
     font-family:
       'Plus Jakarta Sans',
       ui-sans-serif,
@@ -21,6 +23,11 @@
       "Helvetica Neue",
       Arial,
       sans-serif;
+  }
+
+  button,
+  a {
+    touch-action: manipulation;
   }
 
   *:focus-visible {

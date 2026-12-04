@@ -115,7 +115,7 @@ export default function Lightbox({ matches, currentIndex, onClose, onNavigate })
       className="fixed inset-0 z-50 bg-[#1A080D]/95 flex flex-col"
     >
       {/* Top bar */}
-      <div className="flex items-center justify-between gap-2 sm:gap-3 px-3 sm:px-4 py-3 border-b border-[#F3D1D8] bg-white">
+      <div className="flex items-center justify-between gap-2 sm:gap-3 px-3 pt-[max(0.625rem,env(safe-area-inset-top))] pb-2.5 sm:px-4 sm:py-3 border-b border-[#F3D1D8] bg-white">
         <div className="flex items-center gap-3 font-mono text-xs font-semibold shrink-0">
           <span className="text-[#2A0D13]">
             {currentIndex + 1} / {matches.length}
@@ -160,7 +160,7 @@ export default function Lightbox({ matches, currentIndex, onClose, onNavigate })
 
       {/* Main image stage */}
       <div
-        className="relative flex-1 flex items-center justify-center p-3 sm:p-8 overflow-hidden"
+        className="relative flex-1 flex items-center justify-center p-2 sm:p-8 overflow-hidden"
         onClick={(e) => {
           if (e.target === e.currentTarget) {
             onClose();
@@ -218,26 +218,52 @@ export default function Lightbox({ matches, currentIndex, onClose, onNavigate })
           />
         )}
 
-        {/* Previous button */}
+        {/* Desktop side navigation buttons */}
         <button
           type="button"
           onClick={() => hasPrev && onNavigate(currentIndex - 1)}
           disabled={!hasPrev}
           aria-label="Previous photo"
-          className="absolute left-3 sm:left-5 top-1/2 -translate-y-1/2 min-h-[48px] min-w-[48px] bg-white/95 hover:bg-[#FFF1F3] disabled:opacity-30 border border-[#F3D1D8] text-[#C81E3A] rounded-full shadow-md flex items-center justify-center cursor-pointer disabled:cursor-not-allowed"
+          className="hidden sm:flex absolute left-5 top-1/2 -translate-y-1/2 min-h-[48px] min-w-[48px] bg-white/95 hover:bg-[#FFF1F3] disabled:opacity-30 border border-[#F3D1D8] text-[#C81E3A] rounded-full shadow-md items-center justify-center cursor-pointer disabled:cursor-not-allowed"
         >
           <ChevronLeft className="w-5 h-5" />
         </button>
 
-        {/* Next button */}
         <button
           type="button"
           onClick={() => hasNext && onNavigate(currentIndex + 1)}
           disabled={!hasNext}
           aria-label="Next photo"
-          className="absolute right-3 sm:right-5 top-1/2 -translate-y-1/2 min-h-[48px] min-w-[48px] bg-white/95 hover:bg-[#FFF1F3] disabled:opacity-30 border border-[#F3D1D8] text-[#C81E3A] rounded-full shadow-md flex items-center justify-center cursor-pointer disabled:cursor-not-allowed"
+          className="hidden sm:flex absolute right-5 top-1/2 -translate-y-1/2 min-h-[48px] min-w-[48px] bg-white/95 hover:bg-[#FFF1F3] disabled:opacity-30 border border-[#F3D1D8] text-[#C81E3A] rounded-full shadow-md items-center justify-center cursor-pointer disabled:cursor-not-allowed"
         >
           <ChevronRight className="w-5 h-5" />
+        </button>
+      </div>
+
+      {/* Mobile thumb-friendly bottom navigation bar */}
+      <div className="flex sm:hidden items-center justify-between gap-3 px-3 pt-2.5 pb-[max(0.75rem,env(safe-area-inset-bottom))] bg-white border-t border-[#F3D1D8]">
+        <button
+          type="button"
+          onClick={() => hasPrev && onNavigate(currentIndex - 1)}
+          disabled={!hasPrev}
+          aria-label="Previous photo"
+          className="min-h-[44px] px-4 bg-[#FFF3F5] hover:bg-[#FFE4E9] disabled:opacity-35 border border-[#F3D1D8] text-[#C81E3A] font-semibold text-xs rounded-full flex items-center gap-1 cursor-pointer disabled:cursor-not-allowed"
+        >
+          <ChevronLeft className="w-4 h-4" />
+          <span>Prev</span>
+        </button>
+
+        <span className="text-[11px] font-medium text-[#784B54]">Swipe photo</span>
+
+        <button
+          type="button"
+          onClick={() => hasNext && onNavigate(currentIndex + 1)}
+          disabled={!hasNext}
+          aria-label="Next photo"
+          className="min-h-[44px] px-4 bg-[#FFF3F5] hover:bg-[#FFE4E9] disabled:opacity-35 border border-[#F3D1D8] text-[#C81E3A] font-semibold text-xs rounded-full flex items-center gap-1 cursor-pointer disabled:cursor-not-allowed"
+        >
+          <span>Next</span>
+          <ChevronRight className="w-4 h-4" />
         </button>
       </div>
     </div>

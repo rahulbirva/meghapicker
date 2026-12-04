@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AlertTriangle, Camera, RefreshCw, ScanFace } from 'lucide-react';
+import { AlertTriangle, Camera, RefreshCw, ScanFace, SwitchCamera } from 'lucide-react';
 import { cosineSimilarity } from '../../lib/matcher.js';
 import {
   FACE_EMBEDDING_DIM,
@@ -47,6 +47,7 @@ export default function FaceScanner({
   const [scanError, setScanError] = useState('');
   const [scanning, setScanning] = useState(false);
   const [cameraAttempt, setCameraAttempt] = useState(0);
+  const [facingMode, setFacingMode] = useState('user');
   const [matchMode, setMatchMode] = useState('any');
 
   const stopCameraTracks = useCallback(() => {
@@ -119,7 +120,7 @@ export default function FaceScanner({
       try {
         const stream = await navigator.mediaDevices.getUserMedia({
           video: {
-            facingMode: 'user',
+            facingMode: { ideal: facingMode },
             width: { ideal: 720 },
             height: { ideal: 720 },
           },
@@ -168,7 +169,7 @@ export default function FaceScanner({
       active = false;
       stopCameraTracks();
     };
-  }, [cameraAttempt, stopCameraTracks]);
+  }, [cameraAttempt, facingMode, stopCameraTracks]);
 
   const handleVideoReady = () => {
     const videoEl = videoRef.current;
@@ -348,19 +349,19 @@ export default function FaceScanner({
           : 'CAMERA READY';
 
   return (
-    <div className="min-h-dvh w-full bg-gradient-to-b from-[#FFE6EC] via-[#FFF7F8] to-[#FFFBFB] text-[#2A0D13] flex flex-col px-4 py-5 sm:px-6">
-      <header className="max-w-lg w-full mx-auto text-center space-y-2 pb-4">
-        <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white border border-[#F3D1D8] shadow-xs">
+    <div className="min-h-dvh w-full bg-gradient-to-b from-[#FFE6EC] via-[#FFF7F8] to-[#FFFBFB] text-[#2A0D13] flex flex-col px-3.5 pt-[max(0.875rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))] sm:px-6 sm:py-5">
+      <header className="max-w-lg w-full mx-auto text-center space-y-1 sm:space-y-2 pb-2.5 sm:pb-4">
+        <div className="inline-flex items-center gap-1.5 px-3 py-0.5 sm:py-1 rounded-full bg-white border border-[#F3D1D8] shadow-xs">
           <HeartSvg className="w-3 h-3 text-[#C81E3A]" />
-          <span className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[#C81E3A]">
+          <span className="text-[10px] sm:text-[11px] font-semibold uppercase tracking-[0.18em] text-[#C81E3A]">
             Wedding Photo Finder
           </span>
           <HeartSvg className="w-3 h-3 text-[#C81E3A]" />
         </div>
 
-        <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-[#2A0D13]">
+        <h1 className="font-display text-xl sm:text-3xl font-bold tracking-tight text-[#2A0D13]">
           Megha
-          <HeartSvg className="w-5 h-5 sm:w-6 sm:h-6 text-[#C81E3A] inline-block mx-2 -mt-1 animate-heart-pulse" />
+          <HeartSvg className="w-4 h-4 sm:w-6 sm:h-6 text-[#C81E3A] inline-block mx-1.5 sm:mx-2 -mt-1 animate-heart-pulse" />
           Shailendra
         </h1>
 
@@ -375,32 +376,45 @@ export default function FaceScanner({
         </div>
       </header>
 
-      <main className="max-w-lg w-full mx-auto flex-1 flex flex-col justify-center pb-4">
-        <div className="relative bg-white border border-[#F3D1D8] rounded-3xl p-4 sm:p-6 shadow-[0_18px_45px_-20px_rgba(200,30,58,0.22)]">
-          {/* Top heart garland */}
-          <div className="flex items-center justify-between gap-3 mb-3.5">
-            <div className="flex items-center gap-1.5 text-[#C81E3A]">
-              <HeartSvg className="w-3.5 h-3.5" />
-              <span className="text-xs font-semibold uppercase tracking-widest text-[#784B54]">
+      <main className="max-w-lg w-full mx-auto flex-1 flex flex-col justify-center">
+        <div className="relative bg-white border border-[#F3D1D8] rounded-3xl p-3.5 sm:p-6 shadow-[0_18px_45px_-20px_rgba(200,30,58,0.22)]">
+          {/* Top bar */}
+          <div className="flex items-center justify-between gap-2 mb-2.5 sm:mb-3.5">
+            <div className="flex items-center gap-1.5 text-[#C81E3A] min-w-0">
+              <HeartSvg className="w-3.5 h-3.5 shrink-0" />
+              <span className="text-[11px] sm:text-xs font-semibold uppercase tracking-widest text-[#784B54] truncate">
                 Live Face Scan
               </span>
             </div>
 
-            <span
-              className={`font-mono text-[10px] sm:text-[11px] font-semibold uppercase tracking-wider px-2.5 py-1 rounded-full border ${
-                isReadyToScan
-                  ? 'border-[#C81E3A]/30 text-[#C81E3A] bg-[#FFF1F3]'
-                  : cameraError
-                    ? 'border-red-300 text-red-700 bg-red-50'
-                    : 'border-[#F3D1D8] text-[#784B54] bg-[#FFF8F9]'
-              }`}
-            >
-              {statusLabel}
-            </span>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => setFacingMode((m) => (m === 'user' ? 'environment' : 'user'))}
+                disabled={scanning}
+                aria-label="Switch front or back camera"
+                className="min-h-[36px] px-2.5 rounded-full bg-[#FFF3F5] hover:bg-[#FFE4E9] disabled:opacity-50 border border-[#F3D1D8] text-[#C81E3A] text-[11px] font-semibold flex items-center gap-1 cursor-pointer disabled:cursor-not-allowed"
+              >
+                <SwitchCamera className="w-3.5 h-3.5" />
+                <span>Flip</span>
+              </button>
+
+              <span
+                className={`font-mono text-[10px] sm:text-[11px] font-semibold uppercase tracking-wider px-2.5 py-1 rounded-full border ${
+                  isReadyToScan
+                    ? 'border-[#C81E3A]/30 text-[#C81E3A] bg-[#FFF1F3]'
+                    : cameraError
+                      ? 'border-red-300 text-red-700 bg-red-50'
+                      : 'border-[#F3D1D8] text-[#784B54] bg-[#FFF8F9]'
+                }`}
+              >
+                {statusLabel}
+              </span>
+            </div>
           </div>
 
           {/* Heart garland divider above camera */}
-          <div className="flex items-center justify-center gap-2 mb-3" aria-hidden="true">
+          <div className="flex items-center justify-center gap-2 mb-2.5 sm:mb-3" aria-hidden="true">
             <span className="h-px flex-1 bg-gradient-to-r from-transparent to-[#F3D1D8]" />
             <HeartSvg className="w-2.5 h-2.5 text-[#F43F5E]/60" />
             <HeartSvg className="w-3.5 h-3.5 text-[#C81E3A]" />
@@ -409,7 +423,7 @@ export default function FaceScanner({
           </div>
 
           {/* Camera wrapper with decorative outer hearts */}
-          <div className="relative">
+          <div className="relative mx-1.5 sm:mx-0">
             {/* 4 outer corner heart medallions */}
             <div
               aria-hidden="true"
@@ -451,7 +465,7 @@ export default function FaceScanner({
             </div>
 
             {/* Camera viewport */}
-            <div className="relative w-full aspect-[3/4] sm:aspect-square bg-[#FFF3F5] border-2 border-[#E11D48]/30 rounded-2xl overflow-hidden">
+            <div className="relative w-full aspect-square max-h-[44dvh] sm:max-h-none mx-auto bg-[#FFF3F5] border-2 border-[#E11D48]/30 rounded-2xl overflow-hidden">
               <video
                 ref={videoRef}
                 autoPlay
@@ -459,7 +473,7 @@ export default function FaceScanner({
                 muted
                 onLoadedMetadata={handleVideoReady}
                 onCanPlay={handleVideoReady}
-                style={{ transform: 'scaleX(-1)' }}
+                style={{ transform: facingMode === 'user' ? 'scaleX(-1)' : 'none' }}
                 className={`w-full h-full object-cover transition-opacity duration-300 ${
                   cameraReady && !cameraError ? 'opacity-100' : 'opacity-0'
                 }`}
@@ -516,7 +530,7 @@ export default function FaceScanner({
           </div>
 
           {/* Bottom heart divider */}
-          <div className="flex items-center justify-center gap-2 mt-3.5" aria-hidden="true">
+          <div className="flex items-center justify-center gap-2 mt-2.5 sm:mt-3.5" aria-hidden="true">
             <span className="h-px flex-1 bg-gradient-to-r from-transparent to-[#F3D1D8]" />
             <HeartSvg className="w-2.5 h-2.5 text-[#F43F5E]/50" />
             <HeartSvg className="w-3 h-3 text-[#C81E3A]" />
@@ -527,21 +541,23 @@ export default function FaceScanner({
           {scanError && (
             <div
               role="alert"
-              className="mt-3.5 bg-[#FFF1F3] border border-[#F43F5E]/40 text-[#9F1239] text-xs px-3.5 py-2.5 rounded-xl leading-relaxed"
+              className="mt-3 bg-[#FFF1F3] border border-[#F43F5E]/40 text-[#9F1239] text-xs px-3.5 py-2.5 rounded-xl leading-relaxed"
             >
               {scanError}
             </div>
           )}
 
-          <div className="mt-4 space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-medium text-[#784B54]">Multi-face mode</span>
-              <div className="inline-flex rounded-full border border-[#F3D1D8] bg-[#FFF3F5] p-0.5">
+          <div className="mt-3 sm:mt-4 space-y-2.5 sm:space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1.5 sm:gap-2">
+              <span className="text-[11px] sm:text-xs font-medium text-[#784B54]">
+                Multi-face mode
+              </span>
+              <div className="grid grid-cols-2 w-full sm:w-auto sm:inline-flex rounded-full border border-[#F3D1D8] bg-[#FFF3F5] p-0.5">
                 <button
                   type="button"
                   onClick={() => setMatchMode('any')}
                   aria-pressed={matchMode === 'any'}
-                  className={`min-h-[34px] px-3 rounded-full text-xs font-medium transition-colors cursor-pointer ${
+                  className={`min-h-[40px] sm:min-h-[34px] px-3 rounded-full text-xs font-medium transition-colors cursor-pointer ${
                     matchMode === 'any'
                       ? 'bg-[#C81E3A] text-white shadow-xs'
                       : 'text-[#784B54] hover:text-[#2A0D13]'
@@ -553,7 +569,7 @@ export default function FaceScanner({
                   type="button"
                   onClick={() => setMatchMode('all')}
                   aria-pressed={matchMode === 'all'}
-                  className={`min-h-[34px] px-3 rounded-full text-xs font-medium transition-colors cursor-pointer ${
+                  className={`min-h-[40px] sm:min-h-[34px] px-3 rounded-full text-xs font-medium transition-colors cursor-pointer ${
                     matchMode === 'all'
                       ? 'bg-[#C81E3A] text-white shadow-xs'
                       : 'text-[#784B54] hover:text-[#2A0D13]'
