@@ -6,6 +6,7 @@ export default function ScannerApp() {
   const [screen, setScreen] = useState('scan');
   const [indexedPhotos, setIndexedPhotos] = useState(0);
   const [matches, setMatches] = useState([]);
+  const [scanMeta, setScanMeta] = useState({ scannedFaces: 1, matchMode: 'any' });
 
   useEffect(() => {
     let active = true;
@@ -33,6 +34,8 @@ export default function ScannerApp() {
       <PhotoGallery
         matches={matches}
         totalIndexed={indexedPhotos}
+        scannedFaces={scanMeta.scannedFaces}
+        matchMode={scanMeta.matchMode}
         onScanAgain={() => setScreen('scan')}
       />
     );
@@ -41,9 +44,10 @@ export default function ScannerApp() {
   return (
     <FaceScanner
       indexedPhotos={indexedPhotos}
-      onMatchComplete={(matchedList, total) => {
+      onMatchComplete={(matchedList, total, meta) => {
         setMatches(matchedList);
         setIndexedPhotos(total);
+        setScanMeta(meta || { scannedFaces: 1, matchMode: 'any' });
         setScreen('gallery');
       }}
     />

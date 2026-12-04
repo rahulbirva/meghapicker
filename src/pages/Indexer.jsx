@@ -26,11 +26,41 @@ import {
   quantizeEmbedding,
   scoreAllPhotosBinary,
 } from '../../lib/matcher.js';
+import {
+  parseExifTimestampFromBytes,
+  parseTimestampFromFilename,
+} from '../../lib/exifTime.js';
 
 const MAX_EDGE_PX = 1600;
 const MIN_FACE_BOX_PX = 24;
 const DEFAULT_DIM = FACE_EMBEDDING_DIM;
 const IMAGE_EXT_REGEX = /\.(jpe?g|png|webp|gif|bmp|avif|tiff?|heic|heif)$/i;
+const EXIF_HEAD_BYTES = 65536;
+
+async function resolveBrowserFileTimestamp(file, fileName) {
+  if (file) {
+    try {
+      const headBuf = await file.slice(0, EXIF_HEAD_BYTES).arrayBuffer();
+      const exifTs = parseExifTimestampFromBytes(new Uint8Array(headBuf));
+      if (exifTs !== null) {
+        return exifTs;
+      }
+    } catch {
+      // Fall back to filename or lastModified
+    }
+  }
+
+  const nameTs = parseTimestampFromFilename(fileName || file?.name || '');
+  if (nameTs !== null) {
+    return nameTs;
+  }
+
+  if (file && typeof file.lastModified === 'number' && file.lastModified > 0) {
+    return file.lastModified;
+  }
+
+  return null;
+}
 
 function isImageFile(file) {
   if (file.type && file.type.startsWith('image/')) {
@@ -222,14 +252,14 @@ function DriveThumbCard({ id, score, label }) {
   const driveUrl = `https://drive.google.com/file/d/${encodeURIComponent(id)}/view`;
 
   return (
-    <div className="bg-[#18181B] border border-[#27272A] rounded-sm overflow-hidden">
-      <div className="aspect-square bg-[#09090B] relative flex items-center justify-center">
+    <div className="bg-[#FFF3F5] border border-[#F3D1D8] rounded-sm overflow-hidden">
+      <div className="aspect-square bg-[#FFFBFB] relative flex items-center justify-center">
         {failed ? (
           <a
             href={driveUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className="text-[11px] font-mono text-[#F59E0B] underline p-2 text-center"
+            className="text-[11px] font-mono text-[#C81E3A] underline p-2 text-center"
           >
             Open Drive ID {id.slice(0, 8)}...
           </a>
@@ -243,14 +273,14 @@ function DriveThumbCard({ id, score, label }) {
             className="w-full h-full object-cover"
           />
         )}
-        <span className="absolute top-1.5 left-1.5 bg-[#09090B]/90 border border-[#27272A] px-1.5 py-0.5 rounded-xs font-mono text-[11px] text-[#F59E0B]">
+        <span className="absolute top-1.5 left-1.5 bg-white/95 border border-[#F3D1D8] px-1.5 py-0.5 rounded-xs font-mono text-[11px] text-[#C81E3A]">
           {score.toFixed(3)}
         </span>
       </div>
-      <div className="px-2 py-1.5 flex items-center justify-between gap-2 border-t border-[#27272A]">
-        <span className="font-mono text-[10px] text-[#A1A1AA] truncate">{id}</span>
+      <div className="px-2 py-1.5 flex items-center justify-between gap-2 border-t border-[#F3D1D8]">
+        <span className="font-mono text-[10px] text-[#784B54] truncate">{id}</span>
         {label && (
-          <span className="font-mono text-[10px] uppercase text-[#71717A] shrink-0">{label}</span>
+          <span className="font-mono text-[10px] uppercase text-[#8E5D67] shrink-0">{label}</span>
         )}
       </div>
     </div>
@@ -318,7 +348,7 @@ export default function Indexer() {
   const [calBinFile, setCalBinFile] = useState(null);
   const [calUploadedIndex, setCalUploadedIndex] = useState(null); // { meta, embeddings, faceCount }
   const [calibratorError, setCalibratorError] = useState('');
-  const [threshold, setThreshold] = useState(0.95);
+  const [threshold, setThreshold] = useState(0.58);
   const [scoredPhotos, setScoredPhotos] = useState([]);
   const [testSelfiePreview, setTestSelfiePreview] = useState('');
   const [testBusy, setTestBusy] = useState(false);
@@ -502,9 +532,13 @@ export default function Indexer() {
             typeof entry.path === 'string' && entry.path.trim()
               ? normalizeRelPath(entry.path)
               : '';
-          return normalizedPath
+          const out = normalizedPath
             ? { name: entry.name, path: normalizedPath, id: entry.id }
             : { name: entry.name, id: entry.id };
+          if (typeof entry.time === 'number' && Number.isFinite(entry.time)) {
+            out.time = entry.time;
+          }
+          return out;
         });
       if (valid.length === 0) {
         throw new Error('No valid { name, id } entries found in JSON.');
@@ -568,6 +602,7 @@ export default function Indexer() {
           file: entry.file || null,
           devServerRelPath: entry.isServerEntry ? entry.relPath : null,
           name: fileName,
+          t: typeof entry.t === 'number' && Number.isFinite(entry.t) ? entry.t : null,
           id,
         });
         matchedDriveIds.add(id);
@@ -620,6 +655,7 @@ export default function Indexer() {
         files.map((f) => ({
           name: f.name,
           relPath: f.relPath,
+          t: typeof f.t === 'number' ? f.t : null,
           rootFolderName: data.folderName || '',
           isServerEntry: true,
         }))
@@ -729,7 +765,7 @@ export default function Indexer() {
       await waitIfPaused();
       if (cancelledRef.current) break;
 
-      const { file, devServerRelPath, name, id } = filesToIndex[i];
+      const { file, devServerRelPath, name, t: precomputedTime, id } = filesToIndex[i];
       const displayName = name || file?.name || id;
       setCurrentFilename(displayName);
 
@@ -744,6 +780,10 @@ export default function Indexer() {
           }
           source = await resp.blob();
         }
+        const photoTime =
+          typeof precomputedTime === 'number' && Number.isFinite(precomputedTime)
+            ? precomputedTime
+            : await resolveBrowserFileTimestamp(file, displayName);
         const detections = await detectImageOnCanvas(source, canvas);
         const rawFaces = Array.isArray(detections) ? detections : [];
 
@@ -777,14 +817,18 @@ export default function Indexer() {
             photoChunk.set(quantizedFaces[qIdx], qIdx * dim);
           }
           embeddingChunksRef.current.push(photoChunk);
-          metaPhotosRef.current.push({ id, n: quantizedFaces.length });
+          metaPhotosRef.current.push(
+            photoTime !== null
+              ? { id, n: quantizedFaces.length, t: photoTime }
+              : { id, n: quantizedFaces.length }
+          );
 
           runningPhotos += 1;
           runningFaces += quantizedFaces.length;
           runningBytes += photoChunk.byteLength;
         } else {
           // Record 0-face photos so checkpoint resumes skip already-checked images
-          metaPhotosRef.current.push({ id, n: 0 });
+          metaPhotosRef.current.push(photoTime !== null ? { id, n: 0, t: photoTime } : { id, n: 0 });
           runningPhotos += 1;
           runningZeroFaces += 1;
         }
@@ -1042,14 +1086,14 @@ export default function Indexer() {
     totalIndexedPhotos > 0 && runState !== 'initializing';
 
   return (
-    <div className="min-h-dvh w-full bg-[#09090B] text-[#FAFAFA] px-4 py-6 sm:px-8">
+    <div className="min-h-dvh w-full bg-[#FFFBFB] text-[#2A0D13] px-4 py-6 sm:px-8">
       <div className="max-w-5xl mx-auto space-y-6">
         {/* Header */}
-        <header className="flex flex-wrap items-center justify-between gap-4 border-b border-[#27272A] pb-5">
+        <header className="flex flex-wrap items-center justify-between gap-4 border-b border-[#F3D1D8] pb-5">
           <div>
             <div className="flex items-center gap-2 mb-1">
-              <span className="w-2.5 h-2.5 rounded-xs bg-[#F59E0B]" aria-hidden="true" />
-              <span className="font-mono text-xs uppercase tracking-[0.2em] text-[#F59E0B]">
+              <span className="w-2.5 h-2.5 rounded-xs bg-[#C81E3A]" aria-hidden="true" />
+              <span className="font-mono text-xs uppercase tracking-[0.2em] text-[#C81E3A]">
                 Dev-Only Admin Tool // /admin-index
               </span>
             </div>
@@ -1058,20 +1102,20 @@ export default function Indexer() {
             </h1>
           </div>
 
-          <span className="font-mono text-[11px] uppercase px-2.5 py-1 bg-[#111113] border border-[#27272A] rounded-xs text-[#A1A1AA]">
+          <span className="font-mono text-[11px] uppercase px-2.5 py-1 bg-white border border-[#F3D1D8] rounded-xs text-[#784B54]">
             ENGINE: {engineStatus}
           </span>
         </header>
 
         {/* Tab switcher */}
-        <nav className="flex gap-2 border-b border-[#27272A] pb-3">
+        <nav className="flex gap-2 border-b border-[#F3D1D8] pb-3">
           <button
             type="button"
             onClick={() => setActiveTab('indexer')}
             className={`min-h-[44px] px-4 rounded-sm font-mono text-xs uppercase tracking-wider border cursor-pointer ${
               activeTab === 'indexer'
-                ? 'bg-[#F59E0B] text-[#09090B] border-[#F59E0B] font-semibold'
-                : 'bg-[#111113] text-[#A1A1AA] border-[#27272A] hover:text-[#FAFAFA]'
+                ? 'bg-[#C81E3A] text-white border-[#C81E3A] font-semibold'
+                : 'bg-white text-[#784B54] border-[#F3D1D8] hover:text-[#2A0D13]'
             }`}
           >
             Tab A // Batch Photo Indexer
@@ -1082,8 +1126,8 @@ export default function Indexer() {
             onClick={() => setActiveTab('calibrator')}
             className={`min-h-[44px] px-4 rounded-sm font-mono text-xs uppercase tracking-wider border cursor-pointer ${
               activeTab === 'calibrator'
-                ? 'bg-[#F59E0B] text-[#09090B] border-[#F59E0B] font-semibold'
-                : 'bg-[#111113] text-[#A1A1AA] border-[#27272A] hover:text-[#FAFAFA]'
+                ? 'bg-[#C81E3A] text-white border-[#C81E3A] font-semibold'
+                : 'bg-white text-[#784B54] border-[#F3D1D8] hover:text-[#2A0D13]'
             }`}
           >
             Tab B // Threshold Calibrator
@@ -1093,21 +1137,21 @@ export default function Indexer() {
         {activeTab === 'indexer' ? (
           <div className="space-y-6">
             {/* Step 1: Upload drive_files.json */}
-            <section className="bg-[#111113] border border-[#27272A] rounded p-5 space-y-4">
+            <section className="bg-white border border-[#F3D1D8] rounded p-5 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <p className="font-mono text-[11px] uppercase tracking-widest text-[#F59E0B]">
+                  <p className="font-mono text-[11px] uppercase tracking-widest text-[#C81E3A]">
                     Step 01
                   </p>
                   <h2 className="text-base font-semibold">Upload drive_files.json</h2>
-                  <p className="text-xs text-[#A1A1AA] mt-1">
+                  <p className="text-xs text-[#784B54] mt-1">
                     Exported by <code>scripts/export_drive_ids.gs</code> (Drive API v3) from your
                     Google Drive event folder.
                   </p>
                 </div>
 
-                <label className="min-h-[44px] px-4 bg-[#18181B] hover:bg-[#27272A] border border-[#27272A] rounded-sm font-mono text-xs uppercase tracking-wider flex items-center gap-2 cursor-pointer">
-                  <FileJson className="w-4 h-4 text-[#F59E0B]" />
+                <label className="min-h-[44px] px-4 bg-[#FFF3F5] hover:bg-[#FFE4E9] border border-[#F3D1D8] rounded-sm font-mono text-xs uppercase tracking-wider flex items-center gap-2 cursor-pointer">
+                  <FileJson className="w-4 h-4 text-[#C81E3A]" />
                   <span>Select drive_files.json</span>
                   <input
                     type="file"
@@ -1119,17 +1163,17 @@ export default function Indexer() {
               </div>
 
               {driveError && (
-                <div className="bg-[#18181B] border border-red-500/40 text-red-300 text-xs px-3 py-2 rounded-sm font-mono">
+                <div className="bg-[#FFF3F5] border border-[#F43F5E]/40 text-[#9F1239] text-xs px-3 py-2 rounded-sm font-mono">
                   {driveError}
                 </div>
               )}
 
               {driveEntries.length > 0 && (
-                <div className="flex flex-wrap items-center gap-3 text-xs font-mono bg-[#18181B] border border-[#27272A] px-3.5 py-2.5 rounded-sm">
-                  <CheckCircle2 className="w-4 h-4 text-[#F59E0B]" />
+                <div className="flex flex-wrap items-center gap-3 text-xs font-mono bg-[#FFF3F5] border border-[#F3D1D8] px-3.5 py-2.5 rounded-sm">
+                  <CheckCircle2 className="w-4 h-4 text-[#C81E3A]" />
                   <span>LOADED DRIVE IDS: {driveEntries.length}</span>
                   {driveDuplicateCount > 0 && (
-                    <span className="text-[#F59E0B]">
+                    <span className="text-[#C81E3A]">
                       ({driveDuplicateCount} duplicate paths detected in manifest)
                     </span>
                   )}
@@ -1138,22 +1182,22 @@ export default function Indexer() {
             </section>
 
             {/* Optional Resume from existing index */}
-            <section className="bg-[#111113] border border-[#27272A] rounded p-5 space-y-4">
+            <section className="bg-white border border-[#F3D1D8] rounded p-5 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <p className="font-mono text-[11px] uppercase tracking-widest text-[#A1A1AA]">
+                  <p className="font-mono text-[11px] uppercase tracking-widest text-[#784B54]">
                     Optional Checkpoint
                   </p>
                   <h2 className="text-base font-semibold">Resume from existing index</h2>
-                  <p className="text-xs text-[#A1A1AA] mt-1">
+                  <p className="text-xs text-[#784B54] mt-1">
                     Load an existing <code>meta.json</code> + <code>faces.bin</code> pair to skip
                     already-indexed Drive IDs and append only new photos.
                   </p>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
-                  <label className="min-h-[44px] px-3.5 bg-[#18181B] hover:bg-[#27272A] border border-[#27272A] rounded-sm font-mono text-xs uppercase tracking-wider flex items-center gap-2 cursor-pointer">
-                    <FileJson className="w-4 h-4 text-[#F59E0B]" />
+                  <label className="min-h-[44px] px-3.5 bg-[#FFF3F5] hover:bg-[#FFE4E9] border border-[#F3D1D8] rounded-sm font-mono text-xs uppercase tracking-wider flex items-center gap-2 cursor-pointer">
+                    <FileJson className="w-4 h-4 text-[#C81E3A]" />
                     <span>{resumeMetaFile ? resumeMetaFile.name : 'Select meta.json'}</span>
                     <input
                       type="file"
@@ -1167,8 +1211,8 @@ export default function Indexer() {
                     />
                   </label>
 
-                  <label className="min-h-[44px] px-3.5 bg-[#18181B] hover:bg-[#27272A] border border-[#27272A] rounded-sm font-mono text-xs uppercase tracking-wider flex items-center gap-2 cursor-pointer">
-                    <FileArchive className="w-4 h-4 text-[#F59E0B]" />
+                  <label className="min-h-[44px] px-3.5 bg-[#FFF3F5] hover:bg-[#FFE4E9] border border-[#F3D1D8] rounded-sm font-mono text-xs uppercase tracking-wider flex items-center gap-2 cursor-pointer">
+                    <FileArchive className="w-4 h-4 text-[#C81E3A]" />
                     <span>{resumeBinFile ? resumeBinFile.name : 'Select faces.bin'}</span>
                     <input
                       type="file"
@@ -1186,7 +1230,7 @@ export default function Indexer() {
                     <button
                       type="button"
                       onClick={handleClearResume}
-                      className="min-h-[44px] px-3 bg-[#18181B] hover:bg-[#27272A] border border-[#27272A] text-[#A1A1AA] font-mono text-xs uppercase rounded-sm flex items-center gap-1.5 cursor-pointer"
+                      className="min-h-[44px] px-3 bg-[#FFF3F5] hover:bg-[#FFE4E9] border border-[#F3D1D8] text-[#784B54] font-mono text-xs uppercase rounded-sm flex items-center gap-1.5 cursor-pointer"
                     >
                       <RotateCcw className="w-3.5 h-3.5" />
                       <span>Clear</span>
@@ -1196,14 +1240,14 @@ export default function Indexer() {
               </div>
 
               {resumeError && (
-                <div className="bg-[#18181B] border border-red-500/40 text-red-300 text-xs px-3 py-2 rounded-sm font-mono">
+                <div className="bg-[#FFF3F5] border border-[#F43F5E]/40 text-[#9F1239] text-xs px-3 py-2 rounded-sm font-mono">
                   {resumeError}
                 </div>
               )}
 
               {resumedIndex && (
-                <div className="flex flex-wrap items-center gap-3 text-xs font-mono bg-[#18181B] border border-[#27272A] px-3.5 py-2.5 rounded-sm">
-                  <CheckCircle2 className="w-4 h-4 text-[#F59E0B]" />
+                <div className="flex flex-wrap items-center gap-3 text-xs font-mono bg-[#FFF3F5] border border-[#F3D1D8] px-3.5 py-2.5 rounded-sm">
+                  <CheckCircle2 className="w-4 h-4 text-[#C81E3A]" />
                   <span>
                     CHECKPOINT LOADED: {resumedIndex.meta.photos.length} PHOTOS //{' '}
                     {resumedIndex.faceCount} FACES ({formatBytesMb(resumedIndex.embeddings.byteLength)}{' '}
@@ -1222,19 +1266,19 @@ export default function Indexer() {
               }}
               onDragLeave={() => setIsDragOver(false)}
               onDrop={handleDrop}
-              className={`bg-[#111113] border rounded p-5 space-y-4 transition-colors ${
+              className={`bg-white border rounded p-5 space-y-4 transition-colors ${
                 isDragOver && driveEntries.length > 0
-                  ? 'border-[#F59E0B] bg-[#18181B]'
-                  : 'border-[#27272A]'
+                  ? 'border-[#C81E3A] bg-[#FFF3F5]'
+                  : 'border-[#F3D1D8]'
               }`}
             >
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <p className="font-mono text-[11px] uppercase tracking-widest text-[#F59E0B]">
+                  <p className="font-mono text-[11px] uppercase tracking-widest text-[#C81E3A]">
                     Step 02
                   </p>
                   <h2 className="text-base font-semibold">Select Local Photos Folder</h2>
-                  <p className="text-xs text-[#A1A1AA] mt-1">
+                  <p className="text-xs text-[#784B54] mt-1">
                     Select your event folder, pick image files directly, or drag &amp; drop a
                     folder/files here. Processing runs 100% locally in Int8 binary memory.
                   </p>
@@ -1247,11 +1291,11 @@ export default function Indexer() {
                     onClick={() => folderInputRef.current?.click()}
                     className={`min-h-[44px] px-4 border rounded-sm font-mono text-xs uppercase tracking-wider flex items-center gap-2 ${
                       driveEntries.length === 0 || folderBusy
-                        ? 'bg-[#18181B] border-[#27272A] text-[#52525B] cursor-not-allowed'
-                        : 'bg-[#18181B] hover:bg-[#27272A] border-[#27272A] text-[#FAFAFA] cursor-pointer'
+                        ? 'bg-[#FFF3F5] border-[#F3D1D8] text-[#B8929A] cursor-not-allowed'
+                        : 'bg-[#FFF3F5] hover:bg-[#FFE4E9] border-[#F3D1D8] text-[#2A0D13] cursor-pointer'
                     }`}
                   >
-                    <FolderOpen className="w-4 h-4 text-[#F59E0B]" />
+                    <FolderOpen className="w-4 h-4 text-[#C81E3A]" />
                     <span>Choose Photo Folder</span>
                   </button>
 
@@ -1261,11 +1305,11 @@ export default function Indexer() {
                     onClick={() => filesInputRef.current?.click()}
                     className={`min-h-[44px] px-4 border rounded-sm font-mono text-xs uppercase tracking-wider flex items-center gap-2 ${
                       driveEntries.length === 0 || folderBusy
-                        ? 'bg-[#18181B] border-[#27272A] text-[#52525B] cursor-not-allowed'
-                        : 'bg-[#18181B] hover:bg-[#27272A] border-[#27272A] text-[#FAFAFA] cursor-pointer'
+                        ? 'bg-[#FFF3F5] border-[#F3D1D8] text-[#B8929A] cursor-not-allowed'
+                        : 'bg-[#FFF3F5] hover:bg-[#FFE4E9] border-[#F3D1D8] text-[#2A0D13] cursor-pointer'
                     }`}
                   >
-                    <Upload className="w-4 h-4 text-[#F59E0B]" />
+                    <Upload className="w-4 h-4 text-[#C81E3A]" />
                     <span>Choose Image Files</span>
                   </button>
 
@@ -1297,12 +1341,12 @@ export default function Indexer() {
                   disabled={driveEntries.length === 0 || folderBusy}
                   placeholder="/path/to/your/photos-folder"
                   aria-label="Local photo folder path"
-                  className="flex-1 min-h-[44px] px-3 bg-[#18181B] border border-[#27272A] rounded-sm font-mono text-xs text-[#FAFAFA] placeholder:text-[#52525B] disabled:opacity-50"
+                  className="flex-1 min-h-[44px] px-3 bg-[#FFF3F5] border border-[#F3D1D8] rounded-sm font-mono text-xs text-[#2A0D13] placeholder:text-[#B8929A] disabled:opacity-50"
                 />
                 <button
                   type="submit"
                   disabled={driveEntries.length === 0 || folderBusy || !localFolderPath.trim()}
-                  className="min-h-[44px] px-4 bg-[#F59E0B] hover:bg-[#D97706] disabled:bg-[#27272A] disabled:text-[#71717A] text-[#09090B] font-semibold font-mono text-xs uppercase tracking-wider rounded-sm flex items-center justify-center gap-2 cursor-pointer disabled:cursor-not-allowed shrink-0"
+                  className="min-h-[44px] px-4 bg-[#C81E3A] hover:bg-[#A6162F] disabled:bg-[#F3D1D8] disabled:text-[#8E5D67] text-white font-semibold font-mono text-xs uppercase tracking-wider rounded-sm flex items-center justify-center gap-2 cursor-pointer disabled:cursor-not-allowed shrink-0"
                 >
                   <FolderOpen className="w-4 h-4" />
                   <span>{folderBusy ? 'Scanning...' : 'Load Folder Path'}</span>
@@ -1310,7 +1354,7 @@ export default function Indexer() {
               </form>
 
               {driveEntries.length > 0 && (
-                <p className="font-mono text-[11px] text-[#71717A]">
+                <p className="font-mono text-[11px] text-[#8E5D67]">
                   Recommended on Linux: paste your local photos folder path above and click{' '}
                   <strong>Load Folder Path</strong> to read directly from disk (bypasses browser
                   file-dialog limits on large folders).
@@ -1318,13 +1362,13 @@ export default function Indexer() {
               )}
 
               {folderBusy && (
-                <div className="bg-[#18181B] border border-[#27272A] text-[#F59E0B] text-xs px-3 py-2 rounded-sm font-mono">
+                <div className="bg-[#FFF3F5] border border-[#F3D1D8] text-[#C81E3A] text-xs px-3 py-2 rounded-sm font-mono">
                   Scanning local folder...
                 </div>
               )}
 
               {folderNotice && (
-                <div className="bg-[#18181B] border border-[#F59E0B]/40 text-[#F59E0B] text-xs px-3 py-2 rounded-sm font-mono">
+                <div className="bg-[#FFF3F5] border border-[#C81E3A]/40 text-[#C81E3A] text-xs px-3 py-2 rounded-sm font-mono">
                   {folderNotice}
                 </div>
               )}
@@ -1334,30 +1378,30 @@ export default function Indexer() {
                 missingDriveNames.length > 0) && (
                 <div className="space-y-3">
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 font-mono text-xs">
-                    <div className="bg-[#18181B] border border-[#27272A] p-3 rounded-sm">
-                      <p className="text-[#A1A1AA] text-[11px]">NEW TO INDEX</p>
-                      <p className="text-lg text-[#F59E0B] mt-0.5">{filesToIndex.length}</p>
+                    <div className="bg-[#FFF3F5] border border-[#F3D1D8] p-3 rounded-sm">
+                      <p className="text-[#784B54] text-[11px]">NEW TO INDEX</p>
+                      <p className="text-lg text-[#C81E3A] mt-0.5">{filesToIndex.length}</p>
                     </div>
-                    <div className="bg-[#18181B] border border-[#27272A] p-3 rounded-sm">
-                      <p className="text-[#A1A1AA] text-[11px]">SKIPPED (RESUMED)</p>
-                      <p className="text-lg text-[#FAFAFA] mt-0.5">{skippedViaResumeCount}</p>
+                    <div className="bg-[#FFF3F5] border border-[#F3D1D8] p-3 rounded-sm">
+                      <p className="text-[#784B54] text-[11px]">SKIPPED (RESUMED)</p>
+                      <p className="text-lg text-[#2A0D13] mt-0.5">{skippedViaResumeCount}</p>
                     </div>
-                    <div className="bg-[#18181B] border border-[#27272A] p-3 rounded-sm">
-                      <p className="text-[#A1A1AA] text-[11px]">LOCAL NOT IN DRIVE JSON</p>
-                      <p className="text-lg text-[#FAFAFA] mt-0.5">{unmatchedLocalNames.length}</p>
+                    <div className="bg-[#FFF3F5] border border-[#F3D1D8] p-3 rounded-sm">
+                      <p className="text-[#784B54] text-[11px]">LOCAL NOT IN DRIVE JSON</p>
+                      <p className="text-lg text-[#2A0D13] mt-0.5">{unmatchedLocalNames.length}</p>
                     </div>
-                    <div className="bg-[#18181B] border border-[#27272A] p-3 rounded-sm">
-                      <p className="text-[#A1A1AA] text-[11px]">DRIVE IDS MISSING LOCALLY</p>
-                      <p className="text-lg text-[#FAFAFA] mt-0.5">{missingDriveNames.length}</p>
+                    <div className="bg-[#FFF3F5] border border-[#F3D1D8] p-3 rounded-sm">
+                      <p className="text-[#784B54] text-[11px]">DRIVE IDS MISSING LOCALLY</p>
+                      <p className="text-lg text-[#2A0D13] mt-0.5">{missingDriveNames.length}</p>
                     </div>
                   </div>
 
                   {unmatchedLocalNames.length > 0 && (
-                    <div className="bg-[#18181B] border border-[#27272A] rounded-sm">
+                    <div className="bg-[#FFF3F5] border border-[#F3D1D8] rounded-sm">
                       <button
                         type="button"
                         onClick={() => setShowUnmatchedLocal((prev) => !prev)}
-                        className="w-full px-3.5 py-2.5 flex items-center justify-between text-xs font-mono text-[#F59E0B] cursor-pointer"
+                        className="w-full px-3.5 py-2.5 flex items-center justify-between text-xs font-mono text-[#C81E3A] cursor-pointer"
                       >
                         <span className="flex items-center gap-2">
                           <AlertTriangle className="w-3.5 h-3.5" />
@@ -1370,7 +1414,7 @@ export default function Indexer() {
                         )}
                       </button>
                       {showUnmatchedLocal && (
-                        <ul className="px-3.5 pb-3 max-h-40 overflow-y-auto text-xs font-mono text-[#A1A1AA] space-y-1 border-t border-[#27272A] pt-2">
+                        <ul className="px-3.5 pb-3 max-h-40 overflow-y-auto text-xs font-mono text-[#784B54] space-y-1 border-t border-[#F3D1D8] pt-2">
                           {unmatchedLocalNames.map((name, idx) => (
                             <li key={`${idx}-${name}`} className="truncate">
                               {name}
@@ -1382,14 +1426,14 @@ export default function Indexer() {
                   )}
 
                   {missingDriveNames.length > 0 && (
-                    <div className="bg-[#18181B] border border-[#27272A] rounded-sm">
+                    <div className="bg-[#FFF3F5] border border-[#F3D1D8] rounded-sm">
                       <button
                         type="button"
                         onClick={() => setShowMissingDrive((prev) => !prev)}
-                        className="w-full px-3.5 py-2.5 flex items-center justify-between text-xs font-mono text-[#A1A1AA] cursor-pointer"
+                        className="w-full px-3.5 py-2.5 flex items-center justify-between text-xs font-mono text-[#784B54] cursor-pointer"
                       >
                         <span className="flex items-center gap-2">
-                          <AlertTriangle className="w-3.5 h-3.5 text-[#F59E0B]" />
+                          <AlertTriangle className="w-3.5 h-3.5 text-[#C81E3A]" />
                           {missingDriveNames.length} Drive image(s) missing from local folder
                         </span>
                         {showMissingDrive ? (
@@ -1399,7 +1443,7 @@ export default function Indexer() {
                         )}
                       </button>
                       {showMissingDrive && (
-                        <ul className="px-3.5 pb-3 max-h-40 overflow-y-auto text-xs font-mono text-[#A1A1AA] space-y-1 border-t border-[#27272A] pt-2">
+                        <ul className="px-3.5 pb-3 max-h-40 overflow-y-auto text-xs font-mono text-[#784B54] space-y-1 border-t border-[#F3D1D8] pt-2">
                           {missingDriveNames.map((name, idx) => (
                             <li key={`${idx}-${name}`} className="truncate">
                               {name}
@@ -1414,10 +1458,10 @@ export default function Indexer() {
             </section>
 
             {/* Step 3: Batch processing & Export */}
-            <section className="bg-[#111113] border border-[#27272A] rounded p-5 space-y-4">
+            <section className="bg-white border border-[#F3D1D8] rounded p-5 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <p className="font-mono text-[11px] uppercase tracking-widest text-[#F59E0B]">
+                  <p className="font-mono text-[11px] uppercase tracking-widest text-[#C81E3A]">
                     Step 03
                   </p>
                   <h2 className="text-base font-semibold">
@@ -1431,7 +1475,7 @@ export default function Indexer() {
                       type="button"
                       disabled={filesToIndex.length === 0 && !resumedIndex}
                       onClick={handleStartIndexing}
-                      className="min-h-[44px] px-4 bg-[#F59E0B] hover:bg-[#D97706] disabled:bg-[#27272A] disabled:text-[#71717A] text-[#09090B] font-semibold text-xs uppercase tracking-wider font-mono rounded-sm flex items-center gap-2 cursor-pointer disabled:cursor-not-allowed"
+                      className="min-h-[44px] px-4 bg-[#C81E3A] hover:bg-[#A6162F] disabled:bg-[#F3D1D8] disabled:text-[#8E5D67] text-white font-semibold text-xs uppercase tracking-wider font-mono rounded-sm flex items-center gap-2 cursor-pointer disabled:cursor-not-allowed"
                     >
                       <Play className="w-4 h-4" />
                       <span>
@@ -1445,16 +1489,16 @@ export default function Indexer() {
                       <button
                         type="button"
                         onClick={handlePauseResume}
-                        className="min-h-[44px] px-4 bg-[#18181B] hover:bg-[#27272A] border border-[#27272A] text-[#FAFAFA] font-mono text-xs uppercase tracking-wider rounded-sm flex items-center gap-2 cursor-pointer"
+                        className="min-h-[44px] px-4 bg-[#FFF3F5] hover:bg-[#FFE4E9] border border-[#F3D1D8] text-[#2A0D13] font-mono text-xs uppercase tracking-wider rounded-sm flex items-center gap-2 cursor-pointer"
                       >
                         {runState === 'paused' ? (
                           <>
-                            <Play className="w-4 h-4 text-[#F59E0B]" />
+                            <Play className="w-4 h-4 text-[#C81E3A]" />
                             <span>Resume</span>
                           </>
                         ) : (
                           <>
-                            <Pause className="w-4 h-4 text-[#F59E0B]" />
+                            <Pause className="w-4 h-4 text-[#C81E3A]" />
                             <span>Pause</span>
                           </>
                         )}
@@ -1463,7 +1507,7 @@ export default function Indexer() {
                       <button
                         type="button"
                         onClick={handleCancel}
-                        className="min-h-[44px] px-4 bg-[#18181B] hover:bg-[#27272A] border border-red-500/40 text-red-300 font-mono text-xs uppercase tracking-wider rounded-sm flex items-center gap-2 cursor-pointer"
+                        className="min-h-[44px] px-4 bg-[#FFF3F5] hover:bg-[#FFE4E9] border border-[#F43F5E]/40 text-[#9F1239] font-mono text-xs uppercase tracking-wider rounded-sm flex items-center gap-2 cursor-pointer"
                       >
                         <Square className="w-3.5 h-3.5" />
                         <span>Cancel</span>
@@ -1474,63 +1518,63 @@ export default function Indexer() {
               </div>
 
               {processError && (
-                <div className="bg-[#18181B] border border-red-500/40 text-red-300 text-xs px-3.5 py-2.5 rounded-sm font-mono">
+                <div className="bg-[#FFF3F5] border border-[#F43F5E]/40 text-[#9F1239] text-xs px-3.5 py-2.5 rounded-sm font-mono">
                   {processError}
                 </div>
               )}
 
               {/* Progress bar + live telemetry */}
               <div className="space-y-3">
-                <div className="w-full h-2 bg-[#18181B] border border-[#27272A] rounded-xs overflow-hidden">
+                <div className="w-full h-2 bg-[#FFF3F5] border border-[#F3D1D8] rounded-xs overflow-hidden">
                   <div
-                    className="h-full bg-[#F59E0B] transition-all duration-150"
+                    className="h-full bg-[#C81E3A] transition-all duration-150"
                     style={{ width: `${progressPct}%` }}
                   />
                 </div>
 
                 <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 font-mono text-xs">
-                  <div className="bg-[#18181B] border border-[#27272A] p-2.5 rounded-sm">
-                    <p className="text-[10px] text-[#A1A1AA]">NEW PROGRESS</p>
-                    <p className="text-[#FAFAFA] mt-0.5">
+                  <div className="bg-[#FFF3F5] border border-[#F3D1D8] p-2.5 rounded-sm">
+                    <p className="text-[10px] text-[#784B54]">NEW PROGRESS</p>
+                    <p className="text-[#2A0D13] mt-0.5">
                       {processedCount} / {filesToIndex.length} ({progressPct}%)
                     </p>
                   </div>
-                  <div className="bg-[#18181B] border border-[#27272A] p-2.5 rounded-sm">
-                    <p className="text-[10px] text-[#A1A1AA]">ELAPSED / ETA</p>
-                    <p className="text-[#FAFAFA] mt-0.5">
+                  <div className="bg-[#FFF3F5] border border-[#F3D1D8] p-2.5 rounded-sm">
+                    <p className="text-[10px] text-[#784B54]">ELAPSED / ETA</p>
+                    <p className="text-[#2A0D13] mt-0.5">
                       {formatDuration(elapsedMs)} / {formatDuration(etaMs)}
                     </p>
                   </div>
-                  <div className="bg-[#18181B] border border-[#27272A] p-2.5 rounded-sm">
-                    <p className="text-[10px] text-[#A1A1AA]">TOTAL FACES</p>
-                    <p className="text-[#F59E0B] mt-0.5">{facesExtracted}</p>
+                  <div className="bg-[#FFF3F5] border border-[#F3D1D8] p-2.5 rounded-sm">
+                    <p className="text-[10px] text-[#784B54]">TOTAL FACES</p>
+                    <p className="text-[#C81E3A] mt-0.5">{facesExtracted}</p>
                   </div>
-                  <div className="bg-[#18181B] border border-[#27272A] p-2.5 rounded-sm">
-                    <p className="text-[10px] text-[#A1A1AA]">INDEXED PHOTOS</p>
-                    <p className="text-[#FAFAFA] mt-0.5">
+                  <div className="bg-[#FFF3F5] border border-[#F3D1D8] p-2.5 rounded-sm">
+                    <p className="text-[10px] text-[#784B54]">INDEXED PHOTOS</p>
+                    <p className="text-[#2A0D13] mt-0.5">
                       {totalIndexedPhotos}
                       {zeroFaceCount > 0 ? ` (${zeroFaceCount} 0-face)` : ''}
                       {skippedFiles.length > 0 ? ` (${skippedFiles.length} warn)` : ''}
                     </p>
                   </div>
-                  <div className="bg-[#18181B] border border-[#27272A] p-2.5 rounded-sm">
-                    <p className="text-[10px] text-[#A1A1AA]">FACES.BIN SIZE</p>
-                    <p className="text-[#FAFAFA] mt-0.5">{formatBytesMb(binBytesCount)} MB</p>
+                  <div className="bg-[#FFF3F5] border border-[#F3D1D8] p-2.5 rounded-sm">
+                    <p className="text-[10px] text-[#784B54]">FACES.BIN SIZE</p>
+                    <p className="text-[#2A0D13] mt-0.5">{formatBytesMb(binBytesCount)} MB</p>
                   </div>
                 </div>
 
                 {currentFilename && (
-                  <p className="font-mono text-xs text-[#A1A1AA] truncate">
-                    PROCESSING: <span className="text-[#FAFAFA]">{currentFilename}</span>
+                  <p className="font-mono text-xs text-[#784B54] truncate">
+                    PROCESSING: <span className="text-[#2A0D13]">{currentFilename}</span>
                   </p>
                 )}
 
                 {skippedFiles.length > 0 && (
-                  <div className="bg-[#18181B] border border-[#27272A] rounded-sm">
+                  <div className="bg-[#FFF3F5] border border-[#F3D1D8] rounded-sm">
                     <button
                       type="button"
                       onClick={() => setShowSkippedFiles((prev) => !prev)}
-                      className="w-full px-3.5 py-2.5 flex items-center justify-between text-xs font-mono text-[#F59E0B] cursor-pointer"
+                      className="w-full px-3.5 py-2.5 flex items-center justify-between text-xs font-mono text-[#C81E3A] cursor-pointer"
                     >
                       <span className="flex items-center gap-2">
                         <AlertTriangle className="w-3.5 h-3.5" />
@@ -1543,7 +1587,7 @@ export default function Indexer() {
                       )}
                     </button>
                     {showSkippedFiles && (
-                      <ul className="px-3.5 pb-3 max-h-40 overflow-y-auto text-xs font-mono text-[#A1A1AA] space-y-1 border-t border-[#27272A] pt-2">
+                      <ul className="px-3.5 pb-3 max-h-40 overflow-y-auto text-xs font-mono text-[#784B54] space-y-1 border-t border-[#F3D1D8] pt-2">
                         {skippedFiles.map((entry, idx) => (
                           <li key={`${idx}-${entry}`} className="truncate">
                             {entry}
@@ -1555,12 +1599,12 @@ export default function Indexer() {
                 )}
 
                 {canDownloadCheckpoint && (
-                  <div className="bg-[#18181B] border border-[#27272A] p-4 rounded-sm space-y-3">
+                  <div className="bg-[#FFF3F5] border border-[#F3D1D8] p-4 rounded-sm space-y-3">
                     <div className="flex flex-wrap items-center gap-2">
                       <button
                         type="button"
                         onClick={handleDownloadBoth}
-                        className="min-h-[44px] px-4 bg-[#F59E0B] hover:bg-[#D97706] text-[#09090B] font-semibold font-mono text-xs uppercase tracking-wider rounded-sm flex items-center gap-2 cursor-pointer"
+                        className="min-h-[44px] px-4 bg-[#C81E3A] hover:bg-[#A6162F] text-white font-semibold font-mono text-xs uppercase tracking-wider rounded-sm flex items-center gap-2 cursor-pointer"
                       >
                         <Download className="w-4 h-4" />
                         <span>Download Both (Checkpoint)</span>
@@ -1569,23 +1613,23 @@ export default function Indexer() {
                       <button
                         type="button"
                         onClick={handleDownloadMeta}
-                        className="min-h-[44px] px-3.5 bg-[#111113] hover:bg-[#27272A] border border-[#27272A] text-[#FAFAFA] font-mono text-xs uppercase tracking-wider rounded-sm flex items-center gap-2 cursor-pointer"
+                        className="min-h-[44px] px-3.5 bg-white hover:bg-[#FFE4E9] border border-[#F3D1D8] text-[#2A0D13] font-mono text-xs uppercase tracking-wider rounded-sm flex items-center gap-2 cursor-pointer"
                       >
-                        <FileJson className="w-4 h-4 text-[#F59E0B]" />
+                        <FileJson className="w-4 h-4 text-[#C81E3A]" />
                         <span>Download meta.json</span>
                       </button>
 
                       <button
                         type="button"
                         onClick={handleDownloadBin}
-                        className="min-h-[44px] px-3.5 bg-[#111113] hover:bg-[#27272A] border border-[#27272A] text-[#FAFAFA] font-mono text-xs uppercase tracking-wider rounded-sm flex items-center gap-2 cursor-pointer"
+                        className="min-h-[44px] px-3.5 bg-white hover:bg-[#FFE4E9] border border-[#F3D1D8] text-[#2A0D13] font-mono text-xs uppercase tracking-wider rounded-sm flex items-center gap-2 cursor-pointer"
                       >
-                        <FileArchive className="w-4 h-4 text-[#F59E0B]" />
+                        <FileArchive className="w-4 h-4 text-[#C81E3A]" />
                         <span>Download faces.bin</span>
                       </button>
                     </div>
 
-                    <p className="text-xs text-[#A1A1AA] leading-relaxed">
+                    <p className="text-xs text-[#784B54] leading-relaxed">
                       Save both files into <code>/data/meta.json</code> and{' '}
                       <code>/data/faces.bin</code> (works midway while paused as a checkpoint or
                       when complete), then tune <code>MATCH_THRESHOLD</code> in{' '}
@@ -1599,16 +1643,16 @@ export default function Indexer() {
         ) : (
           /* Tab B — Local Threshold Calibrator */
           <div className="space-y-6">
-            <section className="bg-[#111113] border border-[#27272A] rounded p-5 space-y-4">
+            <section className="bg-white border border-[#F3D1D8] rounded p-5 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <p className="font-mono text-[11px] uppercase tracking-widest text-[#F59E0B]">
+                  <p className="font-mono text-[11px] uppercase tracking-widest text-[#C81E3A]">
                     Binary Index Source
                   </p>
                   <h2 className="text-base font-semibold">
                     Load meta.json + faces.bin for Calibration
                   </h2>
-                  <p className="text-xs text-[#A1A1AA] mt-1">
+                  <p className="text-xs text-[#784B54] mt-1">
                     {calUploadedIndex
                       ? `Loaded uploaded binary index (${calUploadedIndex.meta.photos.length} photos, ${calUploadedIndex.faceCount} faces)`
                       : inMemoryIndex
@@ -1618,8 +1662,8 @@ export default function Indexer() {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
-                  <label className="min-h-[44px] px-3.5 bg-[#18181B] hover:bg-[#27272A] border border-[#27272A] rounded-sm font-mono text-xs uppercase tracking-wider flex items-center gap-2 cursor-pointer">
-                    <FileJson className="w-4 h-4 text-[#F59E0B]" />
+                  <label className="min-h-[44px] px-3.5 bg-[#FFF3F5] hover:bg-[#FFE4E9] border border-[#F3D1D8] rounded-sm font-mono text-xs uppercase tracking-wider flex items-center gap-2 cursor-pointer">
+                    <FileJson className="w-4 h-4 text-[#C81E3A]" />
                     <span>{calMetaFile ? calMetaFile.name : 'Upload meta.json'}</span>
                     <input
                       type="file"
@@ -1633,8 +1677,8 @@ export default function Indexer() {
                     />
                   </label>
 
-                  <label className="min-h-[44px] px-3.5 bg-[#18181B] hover:bg-[#27272A] border border-[#27272A] rounded-sm font-mono text-xs uppercase tracking-wider flex items-center gap-2 cursor-pointer">
-                    <FileArchive className="w-4 h-4 text-[#F59E0B]" />
+                  <label className="min-h-[44px] px-3.5 bg-[#FFF3F5] hover:bg-[#FFE4E9] border border-[#F3D1D8] rounded-sm font-mono text-xs uppercase tracking-wider flex items-center gap-2 cursor-pointer">
+                    <FileArchive className="w-4 h-4 text-[#C81E3A]" />
                     <span>{calBinFile ? calBinFile.name : 'Upload faces.bin'}</span>
                     <input
                       type="file"
@@ -1650,8 +1694,8 @@ export default function Indexer() {
                 </div>
               </div>
 
-              <div className="border-t border-[#27272A] pt-4 flex flex-wrap items-center gap-3">
-                <label className="min-h-[44px] px-4 bg-[#F59E0B] hover:bg-[#D97706] text-[#09090B] font-semibold font-mono text-xs uppercase tracking-wider rounded-sm flex items-center gap-2 cursor-pointer">
+              <div className="border-t border-[#F3D1D8] pt-4 flex flex-wrap items-center gap-3">
+                <label className="min-h-[44px] px-4 bg-[#C81E3A] hover:bg-[#A6162F] text-white font-semibold font-mono text-xs uppercase tracking-wider rounded-sm flex items-center gap-2 cursor-pointer">
                   <Upload className="w-4 h-4" />
                   <span>Upload Test Selfie</span>
                   <input
@@ -1666,9 +1710,9 @@ export default function Indexer() {
                   <button
                     type="button"
                     onClick={handleStartCalibratorWebcam}
-                    className="min-h-[44px] px-4 bg-[#18181B] hover:bg-[#27272A] border border-[#27272A] text-[#FAFAFA] font-mono text-xs uppercase tracking-wider rounded-sm flex items-center gap-2 cursor-pointer"
+                    className="min-h-[44px] px-4 bg-[#FFF3F5] hover:bg-[#FFE4E9] border border-[#F3D1D8] text-[#2A0D13] font-mono text-xs uppercase tracking-wider rounded-sm flex items-center gap-2 cursor-pointer"
                   >
-                    <Camera className="w-4 h-4 text-[#F59E0B]" />
+                    <Camera className="w-4 h-4 text-[#C81E3A]" />
                     <span>Snap From Webcam</span>
                   </button>
                 ) : (
@@ -1676,14 +1720,14 @@ export default function Indexer() {
                     <button
                       type="button"
                       onClick={handleSnapFromWebcam}
-                      className="min-h-[44px] px-4 bg-[#F59E0B] hover:bg-[#D97706] text-[#09090B] font-semibold font-mono text-xs uppercase tracking-wider rounded-sm cursor-pointer"
+                      className="min-h-[44px] px-4 bg-[#C81E3A] hover:bg-[#A6162F] text-white font-semibold font-mono text-xs uppercase tracking-wider rounded-sm cursor-pointer"
                     >
                       Capture Frame
                     </button>
                     <button
                       type="button"
                       onClick={stopCalibratorWebcam}
-                      className="min-h-[44px] px-3 bg-[#18181B] border border-[#27272A] text-[#A1A1AA] font-mono text-xs uppercase rounded-sm cursor-pointer"
+                      className="min-h-[44px] px-3 bg-[#FFF3F5] border border-[#F3D1D8] text-[#784B54] font-mono text-xs uppercase rounded-sm cursor-pointer"
                     >
                       Close Camera
                     </button>
@@ -1691,14 +1735,14 @@ export default function Indexer() {
                 )}
 
                 {testBusy && (
-                  <span className="font-mono text-xs text-[#F59E0B]">
+                  <span className="font-mono text-xs text-[#C81E3A]">
                     ANALYZING &amp; SCORING...
                   </span>
                 )}
               </div>
 
               {webcamOpen && (
-                <div className="max-w-xs bg-[#09090B] border border-[#27272A] rounded-sm overflow-hidden">
+                <div className="max-w-xs bg-[#FFFBFB] border border-[#F3D1D8] rounded-sm overflow-hidden">
                   <video
                     ref={webcamVideoRef}
                     autoPlay
@@ -1715,9 +1759,9 @@ export default function Indexer() {
                   <img
                     src={testSelfiePreview}
                     alt="Test selfie preview"
-                    className="w-16 h-16 object-cover rounded-sm border border-[#27272A]"
+                    className="w-16 h-16 object-cover rounded-sm border border-[#F3D1D8]"
                   />
-                  <span className="font-mono text-xs text-[#A1A1AA]">
+                  <span className="font-mono text-xs text-[#784B54]">
                     Test query ready. Adjust the threshold slider below to inspect Int8 cosine
                     matches.
                   </span>
@@ -1725,51 +1769,51 @@ export default function Indexer() {
               )}
 
               {calibratorError && (
-                <div className="bg-[#18181B] border border-red-500/40 text-red-300 text-xs px-3.5 py-2.5 rounded-sm font-mono">
+                <div className="bg-[#FFF3F5] border border-[#F43F5E]/40 text-[#9F1239] text-xs px-3.5 py-2.5 rounded-sm font-mono">
                   {calibratorError}
                 </div>
               )}
             </section>
 
             {/* Threshold slider & live results */}
-            <section className="bg-[#111113] border border-[#27272A] rounded p-5 space-y-5">
+            <section className="bg-white border border-[#F3D1D8] rounded p-5 space-y-5">
               <div className="flex flex-wrap items-center justify-between gap-4">
                 <div className="flex items-center gap-2">
-                  <SlidersHorizontal className="w-4 h-4 text-[#F59E0B]" />
+                  <SlidersHorizontal className="w-4 h-4 text-[#C81E3A]" />
                   <h2 className="text-base font-semibold">Live Threshold Slider</h2>
                 </div>
 
-                <div className="font-mono text-sm bg-[#18181B] border border-[#27272A] px-3 py-1.5 rounded-sm">
+                <div className="font-mono text-sm bg-[#FFF3F5] border border-[#F3D1D8] px-3 py-1.5 rounded-sm">
                   MATCH_THRESHOLD ={' '}
-                  <span className="text-[#F59E0B] font-semibold">{threshold.toFixed(2)}</span>
+                  <span className="text-[#C81E3A] font-semibold">{threshold.toFixed(2)}</span>
                 </div>
               </div>
 
               <div className="space-y-1.5">
                 <input
                   type="range"
-                  min="0.65"
-                  max="0.99"
+                  min="0.30"
+                  max="0.90"
                   step="0.01"
                   value={threshold}
                   onChange={(e) => setThreshold(Number(e.target.value))}
-                  className="w-full accent-[#F59E0B] cursor-pointer"
+                  className="w-full accent-[#C81E3A] cursor-pointer"
                 />
-                <div className="flex justify-between font-mono text-[11px] text-[#71717A]">
-                  <span>0.65 (Looser)</span>
-                  <span>0.95 (Default)</span>
-                  <span>0.99 (Stricter)</span>
+                <div className="flex justify-between font-mono text-[11px] text-[#8E5D67]">
+                  <span>0.30 (Looser)</span>
+                  <span>0.58 (Default)</span>
+                  <span>0.90 (Stricter)</span>
                 </div>
               </div>
 
               {scoredPhotos.length > 0 && (
                 <div className="space-y-6 pt-2">
                   <div>
-                    <h3 className="font-mono text-xs uppercase tracking-wider text-[#FAFAFA] mb-3">
+                    <h3 className="font-mono text-xs uppercase tracking-wider text-[#2A0D13] mb-3">
                       Matched Photos ({matchedAboveThreshold.length})
                     </h3>
                     {matchedAboveThreshold.length === 0 ? (
-                      <p className="text-xs text-[#A1A1AA] font-mono">
+                      <p className="text-xs text-[#784B54] font-mono">
                         No photos at or above {threshold.toFixed(2)}. Lower the slider to inspect
                         candidates.
                       </p>
@@ -1787,12 +1831,12 @@ export default function Indexer() {
                     )}
                   </div>
 
-                  <div className="border-t border-[#27272A] pt-5">
-                    <h3 className="font-mono text-xs uppercase tracking-wider text-[#A1A1AA] mb-3">
+                  <div className="border-t border-[#F3D1D8] pt-5">
+                    <h3 className="font-mono text-xs uppercase tracking-wider text-[#784B54] mb-3">
                       Top 5 Just Missed (Below {threshold.toFixed(2)})
                     </h3>
                     {justMissed.length === 0 ? (
-                      <p className="text-xs text-[#71717A] font-mono">
+                      <p className="text-xs text-[#8E5D67] font-mono">
                         All scored photos are above the current threshold.
                       </p>
                     ) : (

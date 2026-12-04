@@ -56,7 +56,7 @@ function exportDriveImageIds() {
         q: "'" + currentFolderId + "' in parents and mimeType contains 'image/' and trashed = false",
         pageSize: 1000,
         pageToken: imageToken,
-        fields: 'nextPageToken, files(id, name, mimeType)',
+        fields: 'nextPageToken, files(id, name, mimeType, createdTime, imageMediaMetadata(time))',
         supportsAllDrives: true,
         includeItemsFromAllDrives: true,
       });
@@ -67,6 +67,8 @@ function exportDriveImageIds() {
         var fileName = file.name;
         var fileId = file.id;
         var relPath = current.prefix ? current.prefix + '/' + fileName : fileName;
+        var rawTime = (file.imageMediaMetadata && file.imageMediaMetadata.time) || file.createdTime || '';
+        var parsedTime = parseDriveTimeMs_(rawTime);
 
         if (Object.prototype.hasOwnProperty.call(pathCounts, relPath)) {
           pathCounts[relPath] += 1;
@@ -78,11 +80,15 @@ function exportDriveImageIds() {
           pathCounts[relPath] = 1;
         }
 
-        results.push({
+        var item = {
           name: fileName,
           path: relPath,
           id: fileId,
-        });
+        };
+        if (parsedTime !== null) {
+          item.time = parsedTime;
+        }
+        results.push(item);
       }
       imageToken = imageResp.nextPageToken || null;
     } while (imageToken);
@@ -109,6 +115,24 @@ function exportDriveImageIds() {
   Logger.log('Total image files exported: ' + results.length);
   Logger.log('Duplicate paths: ' + duplicatePaths.length);
   Logger.log('Saved file: ' + savedFile.getName() + ' (ID: ' + savedFile.getId() + ')');
+}
+
+function parseDriveTimeMs_(raw) {
+  if (!raw || typeof raw !== 'string') return null;
+  // EXIF format "YYYY:MM:DD HH:MM:SS"
+  var exifMatch = raw.match(/^(\d{4}):(\d{2}):(\d{2})\s+(\d{2}):(\d{2}):(\d{2})/);
+  if (exifMatch) {
+    return Date.UTC(
+      Number(exifMatch[1]),
+      Number(exifMatch[2]) - 1,
+      Number(exifMatch[3]),
+      Number(exifMatch[4]),
+      Number(exifMatch[5]),
+      Number(exifMatch[6])
+    );
+  }
+  var ms = Date.parse(raw);
+  return isNaN(ms) ? null : ms;
 }
 
 function saveJsonToDriveRoot_(filename, content) {

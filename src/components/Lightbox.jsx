@@ -112,12 +112,12 @@ export default function Lightbox({ matches, currentIndex, onClose, onNavigate })
       aria-label="Photo preview"
       onTouchStart={handleTouchStart}
       onTouchEnd={handleTouchEnd}
-      className="fixed inset-0 z-50 bg-[#09090B]/95 flex flex-col"
+      className="fixed inset-0 z-50 bg-[#1A080D]/95 flex flex-col"
     >
       {/* Top bar */}
-      <div className="flex items-center justify-between gap-2 sm:gap-3 px-3 sm:px-4 py-3 border-b border-[#27272A] bg-[#111113]">
-        <div className="flex items-center gap-3 font-mono text-xs shrink-0">
-          <span className="text-[#FAFAFA]">
+      <div className="flex items-center justify-between gap-2 sm:gap-3 px-3 sm:px-4 py-3 border-b border-[#F3D1D8] bg-white">
+        <div className="flex items-center gap-3 font-mono text-xs font-semibold shrink-0">
+          <span className="text-[#2A0D13]">
             {currentIndex + 1} / {matches.length}
           </span>
         </div>
@@ -128,9 +128,9 @@ export default function Lightbox({ matches, currentIndex, onClose, onNavigate })
               type="button"
               onClick={handleShare}
               aria-label="Share photo"
-              className="min-h-[44px] px-3 sm:px-3.5 bg-[#18181B] hover:bg-[#27272A] border border-[#27272A] text-[#FAFAFA] font-medium text-xs rounded-sm flex items-center gap-1.5 cursor-pointer"
+              className="min-h-[44px] px-3 sm:px-3.5 bg-[#FFF3F5] hover:bg-[#FFE4E9] border border-[#F3D1D8] text-[#C81E3A] font-semibold text-xs rounded-full flex items-center gap-1.5 cursor-pointer"
             >
-              <Share2 className="w-4 h-4 text-[#F59E0B]" />
+              <Share2 className="w-4 h-4" />
               <span className="hidden sm:inline">Share</span>
             </button>
           )}
@@ -140,7 +140,7 @@ export default function Lightbox({ matches, currentIndex, onClose, onNavigate })
             target="_blank"
             rel="noopener noreferrer"
             aria-label="Download Original"
-            className="min-h-[44px] px-3 sm:px-3.5 bg-[#F59E0B] hover:bg-[#D97706] text-[#09090B] font-semibold text-xs rounded-sm flex items-center gap-1.5"
+            className="min-h-[44px] px-3.5 sm:px-4 bg-[#C81E3A] hover:bg-[#A6162F] text-white font-semibold text-xs rounded-full flex items-center gap-1.5 shadow-xs"
           >
             <Download className="w-4 h-4" />
             <span className="sm:hidden">Download</span>
@@ -151,7 +151,7 @@ export default function Lightbox({ matches, currentIndex, onClose, onNavigate })
             type="button"
             onClick={onClose}
             aria-label="Close lightbox"
-            className="min-h-[44px] min-w-[44px] bg-[#18181B] hover:bg-[#27272A] border border-[#27272A] text-[#FAFAFA] rounded-sm flex items-center justify-center cursor-pointer"
+            className="min-h-[44px] min-w-[44px] bg-[#FFF8F9] hover:bg-[#FFE4E9] border border-[#F3D1D8] text-[#2A0D13] rounded-full flex items-center justify-center cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
@@ -169,17 +169,17 @@ export default function Lightbox({ matches, currentIndex, onClose, onNavigate })
       >
         {imgStatus === 'loading' && (
           <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-            <span className="font-mono text-xs uppercase tracking-widest text-[#A1A1AA]">
+            <span className="font-mono text-xs uppercase tracking-widest text-[#F3D1D8]">
               Loading Full Preview...
             </span>
           </div>
         )}
 
         {imgStatus === 'error' ? (
-          <div className="bg-[#111113] border border-[#27272A] rounded p-6 text-center max-w-sm">
-            <ImageOff className="w-8 h-8 text-[#A1A1AA] mx-auto mb-3" />
-            <p className="text-sm text-[#FAFAFA] mb-1">Preview failed to load</p>
-            <p className="text-xs text-[#A1A1AA] mb-4">
+          <div className="bg-white border border-[#F3D1D8] rounded-2xl p-6 text-center max-w-sm shadow-lg">
+            <ImageOff className="w-8 h-8 text-[#C81E3A] mx-auto mb-3" />
+            <p className="text-sm font-semibold text-[#2A0D13] mb-1">Preview failed to load</p>
+            <p className="text-xs text-[#784B54] mb-4">
               Google Drive may have rate-limited this preview request.
             </p>
             <div className="flex items-center justify-center gap-2">
@@ -189,7 +189,7 @@ export default function Lightbox({ matches, currentIndex, onClose, onNavigate })
                   setImgStatus('loading');
                   setRetrySeed((s) => s + 1);
                 }}
-                className="min-h-[44px] px-3.5 bg-[#F59E0B] hover:bg-[#D97706] text-[#09090B] font-semibold text-xs rounded-sm flex items-center gap-1.5 cursor-pointer"
+                className="min-h-[44px] px-4 bg-[#C81E3A] hover:bg-[#A6162F] text-white font-semibold text-xs rounded-full flex items-center gap-1.5 cursor-pointer"
               >
                 <RefreshCw className="w-3.5 h-3.5" />
                 <span>Retry</span>
@@ -198,7 +198,7 @@ export default function Lightbox({ matches, currentIndex, onClose, onNavigate })
                 href={driveViewUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="min-h-[44px] px-3.5 bg-[#18181B] hover:bg-[#27272A] border border-[#27272A] text-[#FAFAFA] text-xs rounded-sm flex items-center gap-1.5"
+                className="min-h-[44px] px-4 bg-[#FFF3F5] hover:bg-[#FFE4E9] border border-[#F3D1D8] text-[#C81E3A] font-semibold text-xs rounded-full flex items-center gap-1.5"
               >
                 <ExternalLink className="w-3.5 h-3.5" />
                 <span>Open in Drive</span>
@@ -212,7 +212,7 @@ export default function Lightbox({ matches, currentIndex, onClose, onNavigate })
             referrerPolicy="no-referrer"
             onLoad={() => setImgStatus('loaded')}
             onError={() => setImgStatus('error')}
-            className={`max-h-full max-w-full object-contain border border-[#27272A] bg-[#111113] transition-opacity duration-200 ${
+            className={`max-h-full max-w-full object-contain rounded-lg border border-white/15 bg-black/40 transition-opacity duration-200 ${
               imgStatus === 'loaded' ? 'opacity-100' : 'opacity-0'
             }`}
           />
@@ -224,7 +224,7 @@ export default function Lightbox({ matches, currentIndex, onClose, onNavigate })
           onClick={() => hasPrev && onNavigate(currentIndex - 1)}
           disabled={!hasPrev}
           aria-label="Previous photo"
-          className="absolute left-3 sm:left-5 top-1/2 -translate-y-1/2 min-h-[48px] min-w-[48px] bg-[#111113] hover:bg-[#18181B] disabled:opacity-30 border border-[#27272A] text-[#FAFAFA] rounded-sm flex items-center justify-center cursor-pointer disabled:cursor-not-allowed"
+          className="absolute left-3 sm:left-5 top-1/2 -translate-y-1/2 min-h-[48px] min-w-[48px] bg-white/95 hover:bg-[#FFF1F3] disabled:opacity-30 border border-[#F3D1D8] text-[#C81E3A] rounded-full shadow-md flex items-center justify-center cursor-pointer disabled:cursor-not-allowed"
         >
           <ChevronLeft className="w-5 h-5" />
         </button>
@@ -235,7 +235,7 @@ export default function Lightbox({ matches, currentIndex, onClose, onNavigate })
           onClick={() => hasNext && onNavigate(currentIndex + 1)}
           disabled={!hasNext}
           aria-label="Next photo"
-          className="absolute right-3 sm:right-5 top-1/2 -translate-y-1/2 min-h-[48px] min-w-[48px] bg-[#111113] hover:bg-[#18181B] disabled:opacity-30 border border-[#27272A] text-[#FAFAFA] rounded-sm flex items-center justify-center cursor-pointer disabled:cursor-not-allowed"
+          className="absolute right-3 sm:right-5 top-1/2 -translate-y-1/2 min-h-[48px] min-w-[48px] bg-white/95 hover:bg-[#FFF1F3] disabled:opacity-30 border border-[#F3D1D8] text-[#C81E3A] rounded-full shadow-md flex items-center justify-center cursor-pointer disabled:cursor-not-allowed"
         >
           <ChevronRight className="w-5 h-5" />
         </button>

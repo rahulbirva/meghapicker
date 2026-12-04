@@ -5,6 +5,7 @@ import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { handleMatchRequest } from './lib/matcher.js';
+import { parseExifTimestampFromBytes, parseTimestampFromFilename } from './lib/exifTime.js';
 
 const LOCAL_IMAGE_EXT_REGEX = /\.(jpe?g|png|webp|gif|bmp|avif|tiff?|heic|heif)$/i;
 const MIME_BY_EXT = {
@@ -111,7 +112,7 @@ function matchApiDevPlugin(env) {
             body: null,
             meta: EMPTY_META,
             embeddings: new Int8Array(0),
-            threshold: Number(env.MATCH_THRESHOLD || process.env.MATCH_THRESHOLD) || 0.95,
+            threshold: Number(env.MATCH_THRESHOLD || process.env.MATCH_THRESHOLD) || 0.58,
           });
           return sendJson(status, payload);
         }
@@ -126,7 +127,7 @@ function matchApiDevPlugin(env) {
           return sendJson(400, { error: 'Malformed JSON body' });
         }
 
-        const threshold = Number(env.MATCH_THRESHOLD || process.env.MATCH_THRESHOLD) || 0.95;
+        const threshold = Number(env.MATCH_THRESHOLD || process.env.MATCH_THRESHOLD) || 0.58;
         const { meta, embeddings } = readFaceIndexFromDisk();
 
         const { status, payload } = handleMatchRequest({
@@ -159,9 +160,52 @@ function isLocalhostRequest(req) {
   );
 }
 
+const EXIF_HEAD_BYTES = 65536;
+
+function readLocalImageTimestamp(fullPath, fileName, sharedHeadBuf) {
+  let fd;
+  try {
+    fd = fs.openSync(fullPath, 'r');
+    const bytesRead = fs.readSync(fd, sharedHeadBuf, 0, EXIF_HEAD_BYTES, 0);
+    if (bytesRead > 0) {
+      const exifTs = parseExifTimestampFromBytes(sharedHeadBuf.subarray(0, bytesRead));
+      if (exifTs !== null) {
+        return exifTs;
+      }
+    }
+  } catch {
+    // Fall back to filename or file mtime
+  } finally {
+    if (fd !== undefined) {
+      try {
+        fs.closeSync(fd);
+      } catch {
+        // Ignore close errors
+      }
+    }
+  }
+
+  const nameTs = parseTimestampFromFilename(fileName);
+  if (nameTs !== null) {
+    return nameTs;
+  }
+
+  try {
+    const st = fs.statSync(fullPath);
+    if (Number.isFinite(st.mtimeMs) && st.mtimeMs > 0) {
+      return Math.round(st.mtimeMs);
+    }
+  } catch {
+    // Ignore stat errors
+  }
+
+  return null;
+}
+
 function scanLocalImagesRecursive(rootDir) {
   const results = [];
   const queue = [{ absDir: rootDir, prefix: '' }];
+  const sharedHeadBuf = Buffer.allocUnsafe(EXIF_HEAD_BYTES);
 
   while (queue.length > 0) {
     const { absDir, prefix } = queue.shift();
@@ -191,7 +235,8 @@ function scanLocalImagesRecursive(rootDir) {
       if (isDir) {
         queue.push({ absDir: fullPath, prefix: relPath });
       } else if (isFile && LOCAL_IMAGE_EXT_REGEX.test(entry.name)) {
-        results.push({ name: entry.name, relPath });
+        const t = readLocalImageTimestamp(fullPath, entry.name, sharedHeadBuf);
+        results.push(t !== null ? { name: entry.name, relPath, t } : { name: entry.name, relPath });
       }
     }
   }

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertTriangle, Camera, RefreshCw, ScanFace } from 'lucide-react';
+import { cosineSimilarity } from '../../lib/matcher.js';
 import {
   FACE_EMBEDDING_DIM,
   averageNormalizedEmbeddings,
@@ -9,6 +10,27 @@ import {
 
 const SCAN_FRAMES = 3;
 const FRAME_DELAY_MS = 140;
+const MAX_SCAN_FACES = 5;
+const MIN_SCAN_CONFIDENCE = 0.6;
+const MIN_SCAN_FACE_PX = 64;
+const MIN_SCAN_FACE_RATIO = 0.12;
+const SAME_TRACK_COSINE = 0.94;
+const MAX_TRACK_CENTER_SHIFT = 0.22;
+
+function HeartSvg({ className = 'w-4 h-4', filled = true }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill={filled ? 'currentColor' : 'none'}
+      stroke={filled ? 'none' : 'currentColor'}
+      strokeWidth={filled ? undefined : 1.75}
+      className={className}
+      aria-hidden="true"
+    >
+      <path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z" />
+    </svg>
+  );
+}
 
 export default function FaceScanner({
   indexedPhotos,
@@ -25,6 +47,7 @@ export default function FaceScanner({
   const [scanError, setScanError] = useState('');
   const [scanning, setScanning] = useState(false);
   const [cameraAttempt, setCameraAttempt] = useState(0);
+  const [matchMode, setMatchMode] = useState('any');
 
   const stopCameraTracks = useCallback(() => {
     const activeStream = streamRef.current;
@@ -183,25 +206,75 @@ export default function FaceScanner({
         throw new Error('Could not acquire 2D canvas context');
       }
 
-      // Capture multiple frames spaced briefly apart and average their L2-normalized descriptors
-      const collectedDescriptors = [];
+      // Capture multiple frames, track foreground faces by position + similarity, and average per person
+      const minFacePx = Math.max(
+        MIN_SCAN_FACE_PX,
+        Math.round(Math.min(canvas.width, canvas.height) * MIN_SCAN_FACE_RATIO)
+      );
+      const tracks = [];
       for (let frameIdx = 0; frameIdx < SCAN_FRAMES; frameIdx++) {
         // Draw unmirrored frame for accurate facial landmark geometry
         ctx.drawImage(videoEl, 0, 0, canvas.width, canvas.height);
 
-        const faces = await detectFacesWithDescriptors(canvas, {
-          minConfidence: 0.5,
-          maxResults: 5,
+        const rawFaces = await detectFacesWithDescriptors(canvas, {
+          minConfidence: MIN_SCAN_CONFIDENCE,
+          maxResults: MAX_SCAN_FACES,
         });
 
-        if (faces.length > 1) {
-          setScanError('Multiple faces detected. Please make sure only you are in the frame.');
-          setScanning(false);
-          return;
-        }
+        const foregroundFaces = (Array.isArray(rawFaces) ? rawFaces : [])
+          .filter((det) => {
+            const box = det?.detection?.box;
+            return (
+              box &&
+              box.width >= minFacePx &&
+              box.height >= minFacePx &&
+              det?.descriptor?.length === FACE_EMBEDDING_DIM
+            );
+          })
+          .sort(
+            (a, b) =>
+              b.detection.box.width * b.detection.box.height -
+              a.detection.box.width * a.detection.box.height
+          );
 
-        if (faces.length === 1 && faces[0].descriptor?.length === FACE_EMBEDDING_DIM) {
-          collectedDescriptors.push(faces[0].descriptor);
+        const usedTracks = new Set();
+        for (let fIdx = 0; fIdx < foregroundFaces.length; fIdx++) {
+          const det = foregroundFaces[fIdx];
+          const box = det.detection.box;
+          const cx = box.x + box.width / 2;
+          const cy = box.y + box.height / 2;
+          const area = box.width * box.height;
+          const descriptor = det.descriptor;
+
+          let bestTrackIdx = -1;
+          let bestSim = -Infinity;
+          for (let tIdx = 0; tIdx < tracks.length; tIdx++) {
+            if (usedTracks.has(tIdx)) continue;
+            const track = tracks[tIdx];
+            const centerShift = Math.hypot(
+              (cx - track.cx) / canvas.width,
+              (cy - track.cy) / canvas.height
+            );
+            if (centerShift > MAX_TRACK_CENTER_SHIFT) continue;
+
+            const sim = cosineSimilarity(track.vectors[0], descriptor);
+            if (sim >= SAME_TRACK_COSINE && sim > bestSim) {
+              bestSim = sim;
+              bestTrackIdx = tIdx;
+            }
+          }
+
+          if (bestTrackIdx !== -1) {
+            const track = tracks[bestTrackIdx];
+            track.vectors.push(descriptor);
+            track.cx = cx;
+            track.cy = cy;
+            if (area > track.maxArea) track.maxArea = area;
+            usedTracks.add(bestTrackIdx);
+          } else if (tracks.length < MAX_SCAN_FACES) {
+            tracks.push({ vectors: [descriptor], cx, cy, maxArea: area });
+            usedTracks.add(tracks.length - 1);
+          }
         }
 
         if (frameIdx < SCAN_FRAMES - 1) {
@@ -209,15 +282,21 @@ export default function FaceScanner({
         }
       }
 
-      if (collectedDescriptors.length === 0) {
-        setScanError('No face detected. Face the light and center your face in the frame.');
-        setScanning(false);
-        return;
-      }
+      // Keep only stable tracks seen across >=2 frames (or fall back to the single largest face)
+      const stableTracks = tracks.filter((t) => t.vectors.length >= 2);
+      const selectedTracks =
+        stableTracks.length > 0
+          ? stableTracks
+          : tracks.length > 0
+            ? [[...tracks].sort((a, b) => b.maxArea - a.maxArea)[0]]
+            : [];
 
-      const embedding = averageNormalizedEmbeddings(collectedDescriptors);
-      if (embedding.length !== FACE_EMBEDDING_DIM) {
-        setScanError('Could not extract facial features. Move slightly closer and retry.');
+      const embeddings = selectedTracks
+        .map((track) => averageNormalizedEmbeddings(track.vectors))
+        .filter((vec) => vec.length === FACE_EMBEDDING_DIM);
+
+      if (embeddings.length === 0) {
+        setScanError('No face detected. Face the light and center your face(s) in the frame.');
         setScanning(false);
         return;
       }
@@ -227,7 +306,8 @@ export default function FaceScanner({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           action: 'match',
-          embedding,
+          embeddings,
+          matchMode,
         }),
       });
 
@@ -242,7 +322,12 @@ export default function FaceScanner({
       stopCameraTracks();
       onMatchComplete(
         Array.isArray(data.matches) ? data.matches : [],
-        typeof data.totalIndexed === 'number' ? data.totalIndexed : indexedPhotos
+        typeof data.totalIndexed === 'number' ? data.totalIndexed : indexedPhotos,
+        {
+          scannedFaces:
+            typeof data.scannedFaces === 'number' ? data.scannedFaces : embeddings.length,
+          matchMode: data.matchMode === 'all' ? 'all' : matchMode,
+        }
       );
     } catch (err) {
       console.error('[FaceScanner] Scan failed:', err);
@@ -263,127 +348,234 @@ export default function FaceScanner({
           : 'CAMERA READY';
 
   return (
-    <div className="min-h-dvh w-full bg-[#09090B] text-[#FAFAFA] flex flex-col px-4 py-5 sm:px-6">
-      <header className="max-w-lg w-full mx-auto flex items-center justify-between gap-3 border-b border-[#27272A] pb-4">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <div className="w-2.5 h-2.5 rounded-xs bg-[#F59E0B] shrink-0" aria-hidden="true" />
-          <div className="min-w-0">
-            <h1 className="font-mono text-xs sm:text-sm uppercase tracking-[0.16em] text-[#FAFAFA] truncate">
-              Megha &amp; Shailendra — Photo Finder
-            </h1>
-            <p className="text-xs text-[#A1A1AA] truncate">
-              Scan your face to find your photos
-            </p>
-          </div>
+    <div className="min-h-dvh w-full bg-gradient-to-b from-[#FFE6EC] via-[#FFF7F8] to-[#FFFBFB] text-[#2A0D13] flex flex-col px-4 py-5 sm:px-6">
+      <header className="max-w-lg w-full mx-auto text-center space-y-2 pb-4">
+        <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white border border-[#F3D1D8] shadow-xs">
+          <HeartSvg className="w-3 h-3 text-[#C81E3A]" />
+          <span className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[#C81E3A]">
+            Wedding Photo Finder
+          </span>
+          <HeartSvg className="w-3 h-3 text-[#C81E3A]" />
         </div>
-        <span className="font-mono text-[11px] uppercase tracking-wider text-[#A1A1AA] shrink-0">
-          {indexedPhotos} {indexedPhotos === 1 ? 'PHOTO' : 'PHOTOS'}
-        </span>
+
+        <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-[#2A0D13]">
+          Megha
+          <HeartSvg className="w-5 h-5 sm:w-6 sm:h-6 text-[#C81E3A] inline-block mx-2 -mt-1 animate-heart-pulse" />
+          Shailendra
+        </h1>
+
+        <div className="flex flex-wrap items-center justify-center gap-2 text-xs text-[#784B54]">
+          <span>Scan your face to find your photos</span>
+          <span className="text-[#E5B8C2]" aria-hidden="true">
+            •
+          </span>
+          <span className="font-semibold text-[#C81E3A]">
+            {indexedPhotos} {indexedPhotos === 1 ? 'Photo' : 'Photos'}
+          </span>
+        </div>
       </header>
 
-      <main className="max-w-lg w-full mx-auto flex-1 flex flex-col justify-center py-6">
-        <div className="bg-[#111113] border border-[#27272A] rounded p-4 sm:p-5">
-          {/* Status bar */}
-          <div className="flex items-center justify-between gap-2 mb-3">
-            <span className="font-mono text-[11px] uppercase tracking-widest text-[#A1A1AA]">
-              Live Biometric Check
-            </span>
+      <main className="max-w-lg w-full mx-auto flex-1 flex flex-col justify-center pb-4">
+        <div className="relative bg-white border border-[#F3D1D8] rounded-3xl p-4 sm:p-6 shadow-[0_18px_45px_-20px_rgba(200,30,58,0.22)]">
+          {/* Top heart garland */}
+          <div className="flex items-center justify-between gap-3 mb-3.5">
+            <div className="flex items-center gap-1.5 text-[#C81E3A]">
+              <HeartSvg className="w-3.5 h-3.5" />
+              <span className="text-xs font-semibold uppercase tracking-widest text-[#784B54]">
+                Live Face Scan
+              </span>
+            </div>
+
             <span
-              className={`font-mono text-[11px] uppercase tracking-wider px-2 py-0.5 rounded-xs border ${
+              className={`font-mono text-[10px] sm:text-[11px] font-semibold uppercase tracking-wider px-2.5 py-1 rounded-full border ${
                 isReadyToScan
-                  ? 'border-[#F59E0B]/50 text-[#F59E0B] bg-[#18181B]'
+                  ? 'border-[#C81E3A]/30 text-[#C81E3A] bg-[#FFF1F3]'
                   : cameraError
-                    ? 'border-red-500/40 text-red-300 bg-[#18181B]'
-                    : 'border-[#27272A] text-[#A1A1AA] bg-[#18181B]'
+                    ? 'border-red-300 text-red-700 bg-red-50'
+                    : 'border-[#F3D1D8] text-[#784B54] bg-[#FFF8F9]'
               }`}
             >
               {statusLabel}
             </span>
           </div>
 
-          {/* Camera viewport */}
-          <div className="relative w-full aspect-[3/4] sm:aspect-square bg-[#09090B] border border-[#27272A] rounded-sm overflow-hidden">
-            <video
-              ref={videoRef}
-              autoPlay
-              playsInline
-              muted
-              onLoadedMetadata={handleVideoReady}
-              onCanPlay={handleVideoReady}
-              style={{ transform: 'scaleX(-1)' }}
-              className={`w-full h-full object-cover transition-opacity duration-300 ${
-                cameraReady && !cameraError ? 'opacity-100' : 'opacity-0'
-              }`}
-            />
+          {/* Heart garland divider above camera */}
+          <div className="flex items-center justify-center gap-2 mb-3" aria-hidden="true">
+            <span className="h-px flex-1 bg-gradient-to-r from-transparent to-[#F3D1D8]" />
+            <HeartSvg className="w-2.5 h-2.5 text-[#F43F5E]/60" />
+            <HeartSvg className="w-3.5 h-3.5 text-[#C81E3A]" />
+            <HeartSvg className="w-2.5 h-2.5 text-[#F43F5E]/60" />
+            <span className="h-px flex-1 bg-gradient-to-l from-transparent to-[#F3D1D8]" />
+          </div>
 
-            {/* Minimalist framing reticle */}
-            {!cameraError && (
-              <div className="pointer-events-none absolute inset-0 flex items-center justify-center p-8">
-                <div className="relative w-56 h-72 sm:w-64 sm:h-80">
-                  <div className="absolute top-0 left-0 w-7 h-7 border-t-2 border-l-2 border-[#F59E0B]" />
-                  <div className="absolute top-0 right-0 w-7 h-7 border-t-2 border-r-2 border-[#F59E0B]" />
-                  <div className="absolute bottom-0 left-0 w-7 h-7 border-b-2 border-l-2 border-[#F59E0B]" />
-                  <div className="absolute bottom-0 right-0 w-7 h-7 border-b-2 border-r-2 border-[#F59E0B]" />
-                  <div className="absolute inset-4 border border-dashed border-[#FAFAFA]/20 rounded-[45%]" />
+          {/* Camera wrapper with decorative outer hearts */}
+          <div className="relative">
+            {/* 4 outer corner heart medallions */}
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute -top-2.5 -left-2.5 z-20 w-7 h-7 rounded-full bg-white border border-[#F3D1D8] shadow-sm flex items-center justify-center text-[#C81E3A]"
+            >
+              <HeartSvg className="w-3.5 h-3.5" />
+            </div>
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute -top-2.5 -right-2.5 z-20 w-7 h-7 rounded-full bg-white border border-[#F3D1D8] shadow-sm flex items-center justify-center text-[#C81E3A]"
+            >
+              <HeartSvg className="w-3.5 h-3.5" />
+            </div>
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute -bottom-2.5 -left-2.5 z-20 w-7 h-7 rounded-full bg-white border border-[#F3D1D8] shadow-sm flex items-center justify-center text-[#C81E3A]"
+            >
+              <HeartSvg className="w-3.5 h-3.5" />
+            </div>
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute -bottom-2.5 -right-2.5 z-20 w-7 h-7 rounded-full bg-white border border-[#F3D1D8] shadow-sm flex items-center justify-center text-[#C81E3A]"
+            >
+              <HeartSvg className="w-3.5 h-3.5" />
+            </div>
+
+            {/* Side heart accents on larger viewports */}
+            <div
+              aria-hidden="true"
+              className="pointer-events-none hidden sm:flex absolute top-1/2 -left-3 -translate-y-1/2 z-20 w-6 h-6 rounded-full bg-[#FFF1F3] border border-[#F3D1D8] items-center justify-center text-[#E11D48]"
+            >
+              <HeartSvg className="w-3 h-3" />
+            </div>
+            <div
+              aria-hidden="true"
+              className="pointer-events-none hidden sm:flex absolute top-1/2 -right-3 -translate-y-1/2 z-20 w-6 h-6 rounded-full bg-[#FFF1F3] border border-[#F3D1D8] items-center justify-center text-[#E11D48]"
+            >
+              <HeartSvg className="w-3 h-3" />
+            </div>
+
+            {/* Camera viewport */}
+            <div className="relative w-full aspect-[3/4] sm:aspect-square bg-[#FFF3F5] border-2 border-[#E11D48]/30 rounded-2xl overflow-hidden">
+              <video
+                ref={videoRef}
+                autoPlay
+                playsInline
+                muted
+                onLoadedMetadata={handleVideoReady}
+                onCanPlay={handleVideoReady}
+                style={{ transform: 'scaleX(-1)' }}
+                className={`w-full h-full object-cover transition-opacity duration-300 ${
+                  cameraReady && !cameraError ? 'opacity-100' : 'opacity-0'
+                }`}
+              />
+
+              {/* Clean 4 corner viewfinder brackets */}
+              {!cameraError && (
+                <div className="pointer-events-none absolute inset-0 flex items-center justify-center p-5 sm:p-7">
+                  <div className="relative w-full h-full">
+                    <div className="absolute top-0 left-0 w-7 h-7 border-t-2 border-l-2 border-white/90 rounded-tl-lg" />
+                    <div className="absolute top-0 right-0 w-7 h-7 border-t-2 border-r-2 border-white/90 rounded-tr-lg" />
+                    <div className="absolute bottom-0 left-0 w-7 h-7 border-b-2 border-l-2 border-white/90 rounded-bl-lg" />
+                    <div className="absolute bottom-0 right-0 w-7 h-7 border-b-2 border-r-2 border-white/90 rounded-br-lg" />
+                  </div>
                 </div>
-              </div>
-            )}
+              )}
 
-            {/* Loading overlay while camera or models warm up */}
-            {!cameraError && (!cameraReady || !modelsReady) && (
-              <div className="absolute inset-0 bg-[#09090B]/80 flex flex-col items-center justify-center p-6 text-center">
-                <Camera className="w-7 h-7 text-[#F59E0B] mb-3" />
-                <p className="font-mono text-xs uppercase tracking-widest text-[#FAFAFA]">
-                  {!modelsReady ? modelStage : 'CONNECTING CAMERA'}
-                </p>
-                <p className="text-xs text-[#A1A1AA] mt-2 max-w-xs">
-                  First visit caches compact AI models locally in your browser.
-                </p>
-              </div>
-            )}
+              {/* Loading overlay while camera or models warm up */}
+              {!cameraError && (!cameraReady || !modelsReady) && (
+                <div className="absolute inset-0 bg-white/90 backdrop-blur-xs flex flex-col items-center justify-center p-6 text-center">
+                  <div className="w-12 h-12 rounded-full bg-[#FFF1F3] border border-[#F3D1D8] flex items-center justify-center mb-3 text-[#C81E3A]">
+                    <Camera className="w-6 h-6" />
+                  </div>
+                  <p className="font-mono text-xs font-semibold uppercase tracking-widest text-[#2A0D13]">
+                    {!modelsReady ? modelStage : 'CONNECTING CAMERA'}
+                  </p>
+                  <p className="text-xs text-[#784B54] mt-2 max-w-xs">
+                    First visit caches compact AI models locally in your browser.
+                  </p>
+                </div>
+              )}
 
-            {/* Camera permission / hardware error state */}
-            {cameraError && (
-              <div className="absolute inset-0 bg-[#09090B] flex flex-col items-center justify-center p-6 text-center">
-                <AlertTriangle className="w-8 h-8 text-[#F59E0B] mb-3" />
-                <p className="text-sm font-medium text-[#FAFAFA] mb-2">Camera unavailable</p>
-                <p className="text-xs text-[#A1A1AA] leading-relaxed max-w-xs mb-5">
-                  {cameraError}
-                </p>
-                <button
-                  type="button"
-                  onClick={() => setCameraAttempt((n) => n + 1)}
-                  className="min-h-[44px] px-4 bg-[#F59E0B] hover:bg-[#D97706] text-[#09090B] font-semibold text-xs uppercase tracking-wider font-mono rounded-sm flex items-center gap-2 cursor-pointer"
-                >
-                  <RefreshCw className="w-3.5 h-3.5" />
-                  <span>Retry Camera</span>
-                </button>
-              </div>
-            )}
+              {/* Camera permission / hardware error state */}
+              {cameraError && (
+                <div className="absolute inset-0 bg-[#FFF8F9] flex flex-col items-center justify-center p-6 text-center">
+                  <div className="w-12 h-12 rounded-full bg-[#FFE4E9] border border-[#F3D1D8] flex items-center justify-center mb-3 text-[#C81E3A]">
+                    <AlertTriangle className="w-6 h-6" />
+                  </div>
+                  <p className="text-sm font-semibold text-[#2A0D13] mb-2">Camera unavailable</p>
+                  <p className="text-xs text-[#784B54] leading-relaxed max-w-xs mb-5">
+                    {cameraError}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setCameraAttempt((n) => n + 1)}
+                    className="min-h-[44px] px-5 bg-[#C81E3A] hover:bg-[#A6162F] text-white font-semibold text-xs uppercase tracking-wider rounded-full flex items-center gap-2 cursor-pointer shadow-sm"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    <span>Retry Camera</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Bottom heart divider */}
+          <div className="flex items-center justify-center gap-2 mt-3.5" aria-hidden="true">
+            <span className="h-px flex-1 bg-gradient-to-r from-transparent to-[#F3D1D8]" />
+            <HeartSvg className="w-2.5 h-2.5 text-[#F43F5E]/50" />
+            <HeartSvg className="w-3 h-3 text-[#C81E3A]" />
+            <HeartSvg className="w-2.5 h-2.5 text-[#F43F5E]/50" />
+            <span className="h-px flex-1 bg-gradient-to-l from-transparent to-[#F3D1D8]" />
           </div>
 
           {scanError && (
             <div
               role="alert"
-              className="mt-4 bg-[#18181B] border border-red-500/40 text-red-300 text-xs px-3.5 py-2.5 rounded-sm leading-relaxed"
+              className="mt-3.5 bg-[#FFF1F3] border border-[#F43F5E]/40 text-[#9F1239] text-xs px-3.5 py-2.5 rounded-xl leading-relaxed"
             >
               {scanError}
             </div>
           )}
 
           <div className="mt-4 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-medium text-[#784B54]">Multi-face mode</span>
+              <div className="inline-flex rounded-full border border-[#F3D1D8] bg-[#FFF3F5] p-0.5">
+                <button
+                  type="button"
+                  onClick={() => setMatchMode('any')}
+                  aria-pressed={matchMode === 'any'}
+                  className={`min-h-[34px] px-3 rounded-full text-xs font-medium transition-colors cursor-pointer ${
+                    matchMode === 'any'
+                      ? 'bg-[#C81E3A] text-white shadow-xs'
+                      : 'text-[#784B54] hover:text-[#2A0D13]'
+                  }`}
+                >
+                  Anyone in frame
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMatchMode('all')}
+                  aria-pressed={matchMode === 'all'}
+                  className={`min-h-[34px] px-3 rounded-full text-xs font-medium transition-colors cursor-pointer ${
+                    matchMode === 'all'
+                      ? 'bg-[#C81E3A] text-white shadow-xs'
+                      : 'text-[#784B54] hover:text-[#2A0D13]'
+                  }`}
+                >
+                  Together only
+                </button>
+              </div>
+            </div>
+
             <button
               type="button"
               onClick={handleScan}
               disabled={!isReadyToScan}
-              className="w-full min-h-[48px] bg-[#F59E0B] hover:bg-[#D97706] disabled:bg-[#27272A] disabled:text-[#71717A] text-[#09090B] font-semibold text-sm tracking-wide rounded-sm transition-colors flex items-center justify-center gap-2 cursor-pointer disabled:cursor-not-allowed"
+              className="w-full min-h-[50px] bg-gradient-to-r from-[#C81E3A] to-[#E11D48] hover:from-[#A6162F] hover:to-[#BE123C] disabled:from-[#F3D1D8] disabled:to-[#F3D1D8] disabled:text-[#9F737C] text-white font-semibold text-sm tracking-wide rounded-xl shadow-[0_10px_24px_-10px_rgba(200,30,58,0.65)] disabled:shadow-none transition-all flex items-center justify-center gap-2 cursor-pointer disabled:cursor-not-allowed"
             >
               <ScanFace className="w-4 h-4" />
-              <span>{scanning ? 'Scanning & Matching...' : 'Scan My Face'}</span>
+              <span>{scanning ? 'Scanning & Matching...' : 'Scan Face(s)'}</span>
             </button>
 
-            <p className="text-xs text-[#A1A1AA] text-center leading-relaxed">
-              Center your face in even light without sunglasses. Only numeric facial vectors leave
+            <p className="text-[11px] text-[#784B54] text-center leading-relaxed">
+              Scan 1 or multiple faces at once in clear lighting. Only numeric facial vectors leave
               this device.
             </p>
           </div>

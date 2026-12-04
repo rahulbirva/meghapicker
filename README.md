@@ -49,7 +49,7 @@ With `npm run dev` running, open `http://localhost:5173/admin-index` in a deskto
    - **Step 3:** Click **Start Indexing**, then click **Download Both (Checkpoint)** and move `meta.json` and `faces.bin` into `data/`.
 2. **Tab B — Threshold Calibrator:**
    - Uses Tab A's in-memory index automatically, or loads `data/meta.json` + `data/faces.bin`.
-   - Upload a test selfie or snap one from your webcam and tune `MATCH_THRESHOLD` (`0.65`–`0.99`, default `0.95`).
+   - Upload a test selfie or snap one from your webcam and tune `MATCH_THRESHOLD` (`0.30`–`0.90`, default `0.58`).
    - Save your calibrated `MATCH_THRESHOLD` in `.env` and Vercel environment variables.
 
 ---
@@ -58,4 +58,4 @@ With `npm run dev` running, open `http://localhost:5173/admin-index` in a deskto
 
 1. Commit your updated `data/meta.json` and `data/faces.bin` and push to GitHub.
 2. Import the repository into [Vercel](https://vercel.com/) (framework preset: **Vite**). `vercel.json` automatically bundles `data/{meta.json,faces.bin}` into `api/match.js` and configures SPA rewrites.
-3. In **Vercel Project Settings -> Environment Variables**, set `MATCH_THRESHOLD` (default `0.95`) and deploy.
+3. In **Vercel Project Settings -> Environment Variables**, set `MATCH_THRESHOLD` (default `0.58`) and deploy.

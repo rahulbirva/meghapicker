@@ -1,9 +1,11 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   CheckSquare,
+  Clock,
   Download,
   ExternalLink,
+  Heart,
   ImageOff,
   RefreshCw,
   ScanFace,
@@ -15,6 +17,20 @@ import Lightbox from './Lightbox.jsx';
 const BATCH_SIZE = 24;
 const DOWNLOAD_STAGGER_MS = 800;
 const IFRAME_CLEANUP_MS = 60000;
+
+function compareMatchesTimeAsc(a, b) {
+  const aHasT = typeof a.t === 'number';
+  const bHasT = typeof b.t === 'number';
+  if (aHasT && bHasT && a.t !== b.t) {
+    return a.t - b.t;
+  }
+  if (aHasT !== bHasT) {
+    return aHasT ? -1 : 1;
+  }
+  const aIdx = typeof a.idx === 'number' ? a.idx : 0;
+  const bIdx = typeof b.idx === 'number' ? b.idx : 0;
+  return aIdx - bIdx;
+}
 
 function getDriveDownloadUrl(id) {
   return `https://drive.google.com/uc?export=download&id=${encodeURIComponent(id)}`;
@@ -39,13 +55,13 @@ function PhotoCard({
 
   return (
     <article
-      className={`group relative bg-[#111113] rounded-sm overflow-hidden border transition-colors ${
+      className={`group relative bg-white rounded-2xl overflow-hidden border shadow-xs transition-all ${
         selectMode && isSelected
-          ? 'border-[#F59E0B] ring-1 ring-[#F59E0B]'
-          : 'border-[#27272A]'
+          ? 'border-[#C81E3A] ring-2 ring-[#C81E3A]/40'
+          : 'border-[#F3D1D8] hover:border-[#E11D48]/50'
       }`}
     >
-      <div className="aspect-[4/5] bg-[#18181B] relative overflow-hidden">
+      <div className="aspect-[4/5] bg-[#FFF3F5] relative overflow-hidden">
         {failed ? (
           <div
             onClick={selectMode ? () => onToggleSelect(match.id) : undefined}
@@ -53,8 +69,8 @@ function PhotoCard({
               selectMode ? 'cursor-pointer' : ''
             }`}
           >
-            <ImageOff className="w-6 h-6 text-[#A1A1AA] mb-2" />
-            <p className="text-xs text-[#A1A1AA] mb-3">Preview unavailable</p>
+            <ImageOff className="w-6 h-6 text-[#9F737C] mb-2" />
+            <p className="text-xs text-[#784B54] mb-3">Preview unavailable</p>
             {!selectMode && (
               <div className="flex flex-wrap items-center justify-center gap-2">
                 <button
@@ -63,16 +79,16 @@ function PhotoCard({
                     setFailed(false);
                     setRetrySeed((s) => s + 1);
                   }}
-                  className="min-h-[44px] px-3 bg-[#18181B] hover:bg-[#27272A] border border-[#27272A] rounded-sm font-mono text-[11px] uppercase text-[#FAFAFA] flex items-center gap-1.5 cursor-pointer"
+                  className="min-h-[44px] px-3 bg-white hover:bg-[#FFF8F9] border border-[#F3D1D8] rounded-full text-xs font-medium text-[#2A0D13] flex items-center gap-1.5 cursor-pointer"
                 >
-                  <RefreshCw className="w-3.5 h-3.5" />
+                  <RefreshCw className="w-3.5 h-3.5 text-[#C81E3A]" />
                   <span>Retry</span>
                 </button>
                 <a
                   href={driveViewUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="min-h-[44px] px-3 bg-[#18181B] hover:bg-[#27272A] border border-[#27272A] rounded-sm font-mono text-[11px] uppercase text-[#F59E0B] flex items-center gap-1.5"
+                  className="min-h-[44px] px-3 bg-white hover:bg-[#FFF8F9] border border-[#F3D1D8] rounded-full text-xs font-medium text-[#C81E3A] flex items-center gap-1.5"
                 >
                   <ExternalLink className="w-3.5 h-3.5" />
                   <span>Open</span>
@@ -109,10 +125,10 @@ function PhotoCard({
         {selectMode && (
           <span
             aria-hidden="true"
-            className={`pointer-events-none absolute top-2 right-2 w-7 h-7 rounded-sm border flex items-center justify-center transition-colors ${
+            className={`pointer-events-none absolute top-2.5 right-2.5 w-7 h-7 rounded-full border flex items-center justify-center shadow-xs transition-colors ${
               isSelected
-                ? 'bg-[#F59E0B] border-[#F59E0B] text-[#09090B]'
-                : 'bg-[#09090B]/85 border-[#FAFAFA]/40 text-transparent'
+                ? 'bg-[#C81E3A] border-[#C81E3A] text-white'
+                : 'bg-white/90 border-[#E5B8C2] text-transparent'
             }`}
           >
             <Check className="w-4 h-4 stroke-[2.5]" />
@@ -127,7 +143,7 @@ function PhotoCard({
             rel="noopener noreferrer"
             aria-label={`Download original photo ${index + 1}`}
             onClick={(e) => e.stopPropagation()}
-            className="absolute bottom-2 right-2 min-h-[44px] min-w-[44px] bg-[#09090B]/90 hover:bg-[#F59E0B] text-[#FAFAFA] hover:text-[#09090B] border border-[#27272A] rounded-sm flex items-center justify-center transition-colors"
+            className="absolute bottom-2.5 right-2.5 min-h-[44px] min-w-[44px] bg-white/95 hover:bg-[#C81E3A] text-[#C81E3A] hover:text-white border border-[#F3D1D8] rounded-full shadow-sm flex items-center justify-center transition-colors"
           >
             <Download className="w-4 h-4" />
           </a>
@@ -137,9 +153,16 @@ function PhotoCard({
   );
 }
 
-export default function PhotoGallery({ matches, totalIndexed, onScanAgain }) {
+export default function PhotoGallery({
+  matches,
+  totalIndexed,
+  scannedFaces = 1,
+  matchMode = 'any',
+  onScanAgain,
+}) {
   const [visibleCount, setVisibleCount] = useState(BATCH_SIZE);
   const [lightboxIndex, setLightboxIndex] = useState(null);
+  const [sortOrder, setSortOrder] = useState('oldest');
   const [selectMode, setSelectMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState(() => new Set());
   const [batchDownloading, setBatchDownloading] = useState(false);
@@ -165,9 +188,21 @@ export default function PhotoGallery({ matches, totalIndexed, onScanAgain }) {
     };
   }, []);
 
-  const visibleMatches = matches.slice(0, visibleCount);
-  const remaining = Math.max(0, matches.length - visibleCount);
-  const allSelected = matches.length > 0 && selectedIds.size === matches.length;
+  const sortedMatches = useMemo(() => {
+    const copy = [...matches];
+    if (sortOrder === 'newest') {
+      copy.sort((a, b) => compareMatchesTimeAsc(b, a));
+    } else if (sortOrder === 'best') {
+      copy.sort((a, b) => (b.score - a.score) || compareMatchesTimeAsc(a, b));
+    } else {
+      copy.sort(compareMatchesTimeAsc);
+    }
+    return copy;
+  }, [matches, sortOrder]);
+
+  const visibleMatches = sortedMatches.slice(0, visibleCount);
+  const remaining = Math.max(0, sortedMatches.length - visibleCount);
+  const allSelected = sortedMatches.length > 0 && selectedIds.size === sortedMatches.length;
 
   function toggleSelectMode() {
     if (batchDownloading) {
@@ -194,7 +229,7 @@ export default function PhotoGallery({ matches, totalIndexed, onScanAgain }) {
   }
 
   function handleSelectAll() {
-    setSelectedIds(new Set(matches.map((m) => m.id)));
+    setSelectedIds(new Set(sortedMatches.map((m) => m.id)));
   }
 
   function handleClearSelection() {
@@ -230,7 +265,7 @@ export default function PhotoGallery({ matches, totalIndexed, onScanAgain }) {
   }
 
   async function handleDownloadSelected() {
-    const idsToDownload = matches.filter((m) => selectedIds.has(m.id)).map((m) => m.id);
+    const idsToDownload = sortedMatches.filter((m) => selectedIds.has(m.id)).map((m) => m.id);
     if (idsToDownload.length === 0 || batchDownloading) return;
 
     if (idsToDownload.length === 1) {
@@ -256,19 +291,29 @@ export default function PhotoGallery({ matches, totalIndexed, onScanAgain }) {
   }
 
   return (
-    <div className="min-h-dvh w-full bg-[#09090B] text-[#FAFAFA] flex flex-col">
+    <div className="min-h-dvh w-full bg-[#FFFBFB] text-[#2A0D13] flex flex-col">
       {/* Sticky header */}
-      <header className="sticky top-0 z-30 bg-[#09090B] border-b border-[#27272A] px-4 py-3 sm:px-6">
+      <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-[#F3D1D8] px-4 py-3 sm:px-6">
         <div className="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-2.5 h-2.5 rounded-xs bg-[#F59E0B] shrink-0" aria-hidden="true" />
+            <div className="w-8 h-8 rounded-full bg-[#FFF1F3] border border-[#F3D1D8] flex items-center justify-center text-[#C81E3A] shrink-0">
+              <Heart className="w-4 h-4 fill-[#C81E3A]" aria-hidden="true" />
+            </div>
             <div className="min-w-0">
-              <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-[#A1A1AA] truncate">
-                Megha &amp; Shailendra — Photo Finder
+              <p className="font-display text-sm sm:text-base font-semibold text-[#2A0D13] truncate">
+                Megha &amp; Shailendra
               </p>
-              <h1 className="font-mono text-xs sm:text-sm uppercase tracking-[0.14em] text-[#FAFAFA]">
-                {matches.length} {matches.length === 1 ? 'PHOTO FOUND' : 'PHOTOS FOUND'}
-                <span className="text-[#71717A]"> // {totalIndexed} INDEXED</span>
+              <h1 className="text-xs font-medium text-[#784B54]">
+                <span className="font-semibold text-[#C81E3A]">
+                  {matches.length} {matches.length === 1 ? 'Photo' : 'Photos'} Found
+                </span>
+                <span>
+                  {' '}
+                  • {totalIndexed} indexed
+                  {scannedFaces > 1
+                    ? ` • ${scannedFaces} faces${matchMode === 'all' ? ' (together)' : ''}`
+                    : ''}
+                </span>
               </h1>
             </div>
           </div>
@@ -279,13 +324,13 @@ export default function PhotoGallery({ matches, totalIndexed, onScanAgain }) {
                 type="button"
                 onClick={toggleSelectMode}
                 disabled={batchDownloading}
-                className={`min-h-[44px] px-3.5 border rounded-sm font-mono text-xs uppercase tracking-wider flex items-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
+                className={`min-h-[44px] px-4 border rounded-full text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed transition-colors ${
                   selectMode
-                    ? 'bg-[#18181B] border-[#F59E0B] text-[#F59E0B]'
-                    : 'bg-[#111113] hover:bg-[#18181B] border-[#27272A] text-[#FAFAFA]'
+                    ? 'bg-[#FFF1F3] border-[#C81E3A] text-[#C81E3A]'
+                    : 'bg-white hover:bg-[#FFF8F9] border-[#F3D1D8] text-[#2A0D13]'
                 }`}
               >
-                {selectMode ? <X className="w-4 h-4" /> : <CheckSquare className="w-4 h-4" />}
+                {selectMode ? <X className="w-4 h-4" /> : <CheckSquare className="w-4 h-4 text-[#C81E3A]" />}
                 <span>{selectMode ? 'Done' : 'Select'}</span>
               </button>
             )}
@@ -293,7 +338,7 @@ export default function PhotoGallery({ matches, totalIndexed, onScanAgain }) {
             <button
               type="button"
               onClick={onScanAgain}
-              className="min-h-[44px] px-3.5 bg-[#F59E0B] hover:bg-[#D97706] text-[#09090B] font-semibold text-xs rounded-sm flex items-center gap-1.5 cursor-pointer"
+              className="min-h-[44px] px-4 bg-[#C81E3A] hover:bg-[#A6162F] text-white font-semibold text-xs rounded-full flex items-center gap-1.5 cursor-pointer shadow-xs transition-colors"
             >
               <ScanFace className="w-4 h-4" />
               <span>Scan Again</span>
@@ -308,20 +353,24 @@ export default function PhotoGallery({ matches, totalIndexed, onScanAgain }) {
         }`}
       >
         {matches.length === 0 ? (
-          <div className="max-w-md mx-auto my-12 bg-[#111113] border border-[#27272A] rounded p-6 sm:p-8 text-center">
-            <ScanFace className="w-9 h-9 text-[#F59E0B] mx-auto mb-3" />
-            <h2 className="text-lg font-semibold text-[#FAFAFA] mb-2">
+          <div className="max-w-md mx-auto my-12 bg-white border border-[#F3D1D8] rounded-3xl p-6 sm:p-8 text-center shadow-[0_18px_40px_-22px_rgba(200,30,58,0.2)]">
+            <div className="w-12 h-12 rounded-full bg-[#FFF1F3] border border-[#F3D1D8] flex items-center justify-center mx-auto mb-3 text-[#C81E3A]">
+              <Heart className="w-6 h-6 fill-[#C81E3A]" />
+            </div>
+            <h2 className="font-display text-xl font-semibold text-[#2A0D13] mb-2">
               {totalIndexed === 0 ? 'No photos indexed yet' : 'No matching photos found'}
             </h2>
-            <p className="text-sm text-[#A1A1AA] leading-relaxed mb-6">
+            <p className="text-sm text-[#784B54] leading-relaxed mb-6">
               {totalIndexed === 0
                 ? 'The photo index (data/meta.json and data/faces.bin) is currently empty. Index your photos in /admin-index and place both files in data/ before scanning.'
-                : 'Try facing brighter, even light, removing sunglasses or hats, and holding your camera at eye level before scanning again.'}
+                : scannedFaces > 1 && matchMode === 'all'
+                  ? `No photos found with all ${scannedFaces} people together. Try switching to 'Anyone in frame' or scan again in clear lighting.`
+                  : 'Try facing brighter, even light, removing sunglasses or hats, and holding your camera at eye level before scanning again.'}
             </p>
             <button
               type="button"
               onClick={onScanAgain}
-              className="w-full min-h-[46px] bg-[#F59E0B] hover:bg-[#D97706] text-[#09090B] font-semibold text-sm rounded-sm flex items-center justify-center gap-2 cursor-pointer"
+              className="w-full min-h-[48px] bg-gradient-to-r from-[#C81E3A] to-[#E11D48] hover:from-[#A6162F] hover:to-[#BE123C] text-white font-semibold text-sm rounded-full flex items-center justify-center gap-2 cursor-pointer shadow-sm"
             >
               <ScanFace className="w-4 h-4" />
               <span>Try Scanning Again</span>
@@ -329,6 +378,39 @@ export default function PhotoGallery({ matches, totalIndexed, onScanAgain }) {
           </div>
         ) : (
           <>
+            {sortedMatches.length > 1 && (
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-4 pb-3 border-b border-[#F3D1D8]">
+                <div className="flex items-center gap-1.5 text-xs font-medium text-[#784B54]">
+                  <Clock className="w-3.5 h-3.5 text-[#C81E3A]" aria-hidden="true" />
+                  <span>Sort photos</span>
+                </div>
+                <div className="inline-flex rounded-full border border-[#F3D1D8] bg-[#FFF3F5] p-0.5">
+                  {[
+                    { id: 'oldest', label: 'Oldest First' },
+                    { id: 'newest', label: 'Newest First' },
+                    { id: 'best', label: 'Best Match' },
+                  ].map((option) => (
+                    <button
+                      key={option.id}
+                      type="button"
+                      onClick={() => {
+                        setSortOrder(option.id);
+                        setLightboxIndex(null);
+                      }}
+                      aria-pressed={sortOrder === option.id}
+                      className={`min-h-[34px] px-3 rounded-full text-xs font-medium transition-colors cursor-pointer ${
+                        sortOrder === option.id
+                          ? 'bg-[#C81E3A] text-white shadow-xs'
+                          : 'text-[#784B54] hover:text-[#2A0D13]'
+                      }`}
+                    >
+                      {option.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4">
               {visibleMatches.map((match, idx) => (
                 <PhotoCard
@@ -345,13 +427,13 @@ export default function PhotoGallery({ matches, totalIndexed, onScanAgain }) {
 
             {remaining > 0 && (
               <div className="mt-8 flex flex-col items-center gap-2">
-                <p className="font-mono text-xs text-[#A1A1AA]">
-                  Showing {visibleMatches.length} of {matches.length} matched photos
+                <p className="text-xs text-[#784B54]">
+                  Showing {visibleMatches.length} of {sortedMatches.length} matched photos
                 </p>
                 <button
                   type="button"
                   onClick={() => setVisibleCount((prev) => prev + BATCH_SIZE)}
-                  className="min-h-[46px] px-6 bg-[#111113] hover:bg-[#18181B] border border-[#27272A] text-[#FAFAFA] font-mono text-xs uppercase tracking-widest rounded-sm cursor-pointer"
+                  className="min-h-[46px] px-6 bg-white hover:bg-[#FFF3F5] border border-[#F3D1D8] text-[#C81E3A] font-semibold text-xs uppercase tracking-widest rounded-full cursor-pointer shadow-xs transition-colors"
                 >
                   Load More ({Math.min(BATCH_SIZE, remaining)} of {remaining} remaining)
                 </button>
@@ -363,11 +445,12 @@ export default function PhotoGallery({ matches, totalIndexed, onScanAgain }) {
 
       {/* Sticky bottom multi-select action bar */}
       {selectMode && matches.length > 0 && (
-        <div className="fixed bottom-0 inset-x-0 z-40 bg-[#111113]/95 backdrop-blur-sm border-t border-[#27272A] px-4 py-3 sm:px-6">
+        <div className="fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur-md border-t border-[#F3D1D8] shadow-[0_-10px_30px_-15px_rgba(200,30,58,0.18)] px-4 py-3 sm:px-6">
           <div className="max-w-6xl mx-auto flex flex-col gap-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <span className="font-mono text-xs text-[#FAFAFA]">
+                <Heart className="w-3.5 h-3.5 text-[#C81E3A] fill-[#C81E3A]" aria-hidden="true" />
+                <span className="text-xs font-semibold text-[#2A0D13]">
                   {batchDownloading
                     ? `Starting download ${batchProgress.current} of ${batchProgress.total}...`
                     : `${selectedIds.size} selected`}
@@ -379,14 +462,14 @@ export default function PhotoGallery({ matches, totalIndexed, onScanAgain }) {
                   type="button"
                   onClick={allSelected ? handleClearSelection : handleSelectAll}
                   disabled={batchDownloading}
-                  className="min-h-[44px] px-3 bg-[#18181B] hover:bg-[#27272A] disabled:opacity-50 border border-[#27272A] text-[#FAFAFA] font-mono text-xs uppercase tracking-wider rounded-sm flex items-center gap-1.5 cursor-pointer disabled:cursor-not-allowed"
+                  className="min-h-[44px] px-3.5 bg-white hover:bg-[#FFF8F9] disabled:opacity-50 border border-[#F3D1D8] text-[#2A0D13] font-semibold text-xs rounded-full flex items-center gap-1.5 cursor-pointer disabled:cursor-not-allowed"
                 >
                   {allSelected ? (
-                    <Square className="w-3.5 h-3.5 text-[#A1A1AA]" />
+                    <Square className="w-3.5 h-3.5 text-[#784B54]" />
                   ) : (
-                    <CheckSquare className="w-3.5 h-3.5 text-[#F59E0B]" />
+                    <CheckSquare className="w-3.5 h-3.5 text-[#C81E3A]" />
                   )}
-                  <span>{allSelected ? 'Clear' : `Select All (${matches.length})`}</span>
+                  <span>{allSelected ? 'Clear' : `Select All (${sortedMatches.length})`}</span>
                 </button>
 
                 {selectedIds.size > 0 && !allSelected && (
@@ -394,7 +477,7 @@ export default function PhotoGallery({ matches, totalIndexed, onScanAgain }) {
                     type="button"
                     onClick={handleClearSelection}
                     disabled={batchDownloading}
-                    className="min-h-[44px] px-3 bg-[#18181B] hover:bg-[#27272A] disabled:opacity-50 border border-[#27272A] text-[#A1A1AA] font-mono text-xs uppercase tracking-wider rounded-sm cursor-pointer disabled:cursor-not-allowed"
+                    className="min-h-[44px] px-3.5 bg-white hover:bg-[#FFF8F9] disabled:opacity-50 border border-[#F3D1D8] text-[#784B54] font-medium text-xs rounded-full cursor-pointer disabled:cursor-not-allowed"
                   >
                     Clear
                   </button>
@@ -406,7 +489,7 @@ export default function PhotoGallery({ matches, totalIndexed, onScanAgain }) {
                     onClick={() => {
                       batchCancelRef.current = true;
                     }}
-                    className="min-h-[44px] px-4 bg-[#18181B] hover:bg-[#27272A] border border-red-500/40 text-red-300 font-mono text-xs uppercase tracking-wider rounded-sm cursor-pointer"
+                    className="min-h-[44px] px-4 bg-[#FFF1F3] hover:bg-[#FFE4E9] border border-[#F43F5E]/40 text-[#9F1239] font-semibold text-xs rounded-full cursor-pointer"
                   >
                     Stop
                   </button>
@@ -415,7 +498,7 @@ export default function PhotoGallery({ matches, totalIndexed, onScanAgain }) {
                     type="button"
                     onClick={handleDownloadSelected}
                     disabled={selectedIds.size === 0}
-                    className="min-h-[44px] px-4 bg-[#F59E0B] hover:bg-[#D97706] disabled:bg-[#27272A] disabled:text-[#71717A] text-[#09090B] font-semibold text-xs rounded-sm flex items-center gap-1.5 cursor-pointer disabled:cursor-not-allowed"
+                    className="min-h-[44px] px-4 bg-[#C81E3A] hover:bg-[#A6162F] disabled:bg-[#F3D1D8] disabled:text-[#9F737C] text-white font-semibold text-xs rounded-full flex items-center gap-1.5 cursor-pointer disabled:cursor-not-allowed shadow-xs"
                   >
                     <Download className="w-4 h-4" />
                     <span>Download Selected ({selectedIds.size})</span>
@@ -424,7 +507,7 @@ export default function PhotoGallery({ matches, totalIndexed, onScanAgain }) {
               </div>
             </div>
 
-            <p className="font-mono text-[11px] text-[#A1A1AA]">
+            <p className="text-[11px] text-[#784B54]">
               Direct downloads from Google Drive (no zipping). Allow multiple downloads if prompted.
             </p>
           </div>
@@ -433,7 +516,7 @@ export default function PhotoGallery({ matches, totalIndexed, onScanAgain }) {
 
       {lightboxIndex !== null && (
         <Lightbox
-          matches={matches}
+          matches={sortedMatches}
           currentIndex={lightboxIndex}
           onClose={() => setLightboxIndex(null)}
           onNavigate={(nextIndex) => setLightboxIndex(nextIndex)}

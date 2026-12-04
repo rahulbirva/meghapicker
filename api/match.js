@@ -54,7 +54,7 @@ export default async function handler(req, res) {
     }
   }
 
-  const matchThreshold = Number(process.env.MATCH_THRESHOLD) || 0.95;
+  const matchThreshold = Number(process.env.MATCH_THRESHOLD) || 0.58;
   const { meta, embeddings } = loadFaceIndex();
 
   const { status, payload } = handleMatchRequest({
