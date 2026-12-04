@@ -23,7 +23,7 @@ const MIME_BY_EXT = {
 };
 
 const MAX_BODY_BYTES = 2 * 1024 * 1024;
-const EMPTY_META = { dim: 128, photos: [] };
+const EMPTY_META = { dim: 512, photos: [] };
 
 function readFaceIndexFromDisk() {
   const dataDir = path.resolve(process.cwd(), 'data');
@@ -112,7 +112,7 @@ function matchApiDevPlugin(env) {
             body: null,
             meta: EMPTY_META,
             embeddings: new Int8Array(0),
-            threshold: Number(env.MATCH_THRESHOLD || process.env.MATCH_THRESHOLD) || 0.58,
+            threshold: Number(env.MATCH_THRESHOLD || process.env.MATCH_THRESHOLD) || 0.38,
           });
           return sendJson(status, payload);
         }
@@ -127,7 +127,7 @@ function matchApiDevPlugin(env) {
           return sendJson(400, { error: 'Malformed JSON body' });
         }
 
-        const threshold = Number(env.MATCH_THRESHOLD || process.env.MATCH_THRESHOLD) || 0.58;
+        const threshold = Number(env.MATCH_THRESHOLD || process.env.MATCH_THRESHOLD) || 0.38;
         const { meta, embeddings } = readFaceIndexFromDisk();
 
         const { status, payload } = handleMatchRequest({
@@ -370,6 +370,9 @@ export default defineConfig(({ mode }) => {
 
   return {
     plugins: [react(), tailwindcss(), matchApiDevPlugin(env), localFolderDevPlugin()],
+    optimizeDeps: {
+      exclude: ['onnxruntime-web'],
+    },
     server: {
       allowedHosts: ALLOWED_NGROK_HOSTS,
     },

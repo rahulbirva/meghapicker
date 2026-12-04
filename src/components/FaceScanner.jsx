@@ -5,17 +5,19 @@ import {
   FACE_EMBEDDING_DIM,
   averageNormalizedEmbeddings,
   detectFacesWithDescriptors,
+  isFiniteNonZeroDescriptor,
   loadFaceEngine,
 } from '../lib/faceEngine.js';
 
 const SCAN_FRAMES = 3;
-const FRAME_DELAY_MS = 140;
+const FRAME_DELAY_MS = 120;
 const MAX_SCAN_FACES = 5;
-const MIN_SCAN_CONFIDENCE = 0.6;
-const MIN_SCAN_FACE_PX = 64;
-const MIN_SCAN_FACE_RATIO = 0.12;
-const SAME_TRACK_COSINE = 0.94;
-const MAX_TRACK_CENTER_SHIFT = 0.22;
+const MAX_SCAN_EDGE_PX = 640;
+const MIN_SCAN_CONFIDENCE = 0.48;
+const MIN_SCAN_FACE_PX = 36;
+const MIN_SCAN_FACE_RATIO = 0.06;
+const SAME_TRACK_COSINE = 0.45;
+const MAX_TRACK_CENTER_SHIFT = 0.28;
 
 function HeartSvg({ className = 'w-4 h-4', filled = true }) {
   return (
@@ -46,6 +48,7 @@ export default function FaceScanner({
   const [cameraError, setCameraError] = useState('');
   const [scanError, setScanError] = useState('');
   const [scanning, setScanning] = useState(false);
+  const [scanPhase, setScanPhase] = useState('');
   const [cameraAttempt, setCameraAttempt] = useState(0);
   const [facingMode, setFacingMode] = useState('user');
   const [matchMode, setMatchMode] = useState('any');
@@ -121,8 +124,8 @@ export default function FaceScanner({
         const stream = await navigator.mediaDevices.getUserMedia({
           video: {
             facingMode: { ideal: facingMode },
-            width: { ideal: 720 },
-            height: { ideal: 720 },
+            width: { ideal: 640 },
+            height: { ideal: 480 },
           },
           audio: false,
         });
@@ -137,7 +140,14 @@ export default function FaceScanner({
         if (videoEl) {
           videoEl.srcObject = stream;
           // Play explicitly for mobile browsers that defer autoPlay
-          videoEl.play().catch(() => {});
+          videoEl
+            .play()
+            .then(() => {
+              if (active && videoEl.readyState >= 2 && videoEl.videoWidth > 0) {
+                setCameraReady(true);
+              }
+            })
+            .catch(() => {});
           if (videoEl.readyState >= 2 && videoEl.videoWidth > 0) {
             setCameraReady(true);
           }
@@ -190,6 +200,7 @@ export default function FaceScanner({
     }
 
     setScanning(true);
+    setScanPhase('Detecting face...');
     setScanError('');
 
     try {
@@ -199,8 +210,12 @@ export default function FaceScanner({
         canvasRef.current = canvas;
       }
 
-      canvas.width = videoEl.videoWidth;
-      canvas.height = videoEl.videoHeight;
+      const scale = Math.min(
+        1,
+        MAX_SCAN_EDGE_PX / Math.max(videoEl.videoWidth, videoEl.videoHeight)
+      );
+      canvas.width = Math.max(1, Math.round(videoEl.videoWidth * scale));
+      canvas.height = Math.max(1, Math.round(videoEl.videoHeight * scale));
 
       const ctx = canvas.getContext('2d', { willReadFrequently: true });
       if (!ctx) {
@@ -229,7 +244,7 @@ export default function FaceScanner({
               box &&
               box.width >= minFacePx &&
               box.height >= minFacePx &&
-              det?.descriptor?.length === FACE_EMBEDDING_DIM
+              isFiniteNonZeroDescriptor(det?.descriptor)
             );
           })
           .sort(
@@ -242,6 +257,7 @@ export default function FaceScanner({
         for (let fIdx = 0; fIdx < foregroundFaces.length; fIdx++) {
           const det = foregroundFaces[fIdx];
           const box = det.detection.box;
+          const detScore = det.detection?.score || 0;
           const cx = box.x + box.width / 2;
           const cy = box.y + box.height / 2;
           const area = box.width * box.height;
@@ -258,7 +274,8 @@ export default function FaceScanner({
             );
             if (centerShift > MAX_TRACK_CENTER_SHIFT) continue;
 
-            const sim = cosineSimilarity(track.vectors[0], descriptor);
+            const lastVector = track.vectors[track.vectors.length - 1];
+            const sim = cosineSimilarity(lastVector, descriptor);
             if (sim >= SAME_TRACK_COSINE && sim > bestSim) {
               bestSim = sim;
               bestTrackIdx = tIdx;
@@ -271,9 +288,10 @@ export default function FaceScanner({
             track.cx = cx;
             track.cy = cy;
             if (area > track.maxArea) track.maxArea = area;
+            if (detScore > track.maxScore) track.maxScore = detScore;
             usedTracks.add(bestTrackIdx);
           } else if (tracks.length < MAX_SCAN_FACES) {
-            tracks.push({ vectors: [descriptor], cx, cy, maxArea: area });
+            tracks.push({ vectors: [descriptor], cx, cy, maxArea: area, maxScore: detScore });
             usedTracks.add(tracks.length - 1);
           }
         }
@@ -283,14 +301,21 @@ export default function FaceScanner({
         }
       }
 
-      // Keep only stable tracks seen across >=2 frames (or fall back to the single largest face)
-      const stableTracks = tracks.filter((t) => t.vectors.length >= 2);
+      // Prefer multi-frame tracks; fall back to high-confidence tracks or the largest detected face
+      const stableTracks = tracks
+        .filter((t) => t.vectors.length >= 2)
+        .sort((a, b) => b.maxArea - a.maxArea);
+      const confidentSingleTracks = tracks
+        .filter((t) => t.maxScore >= 0.48)
+        .sort((a, b) => b.maxArea - a.maxArea);
       const selectedTracks =
         stableTracks.length > 0
           ? stableTracks
-          : tracks.length > 0
-            ? [[...tracks].sort((a, b) => b.maxArea - a.maxArea)[0]]
-            : [];
+          : confidentSingleTracks.length > 0
+            ? confidentSingleTracks
+            : tracks.length > 0
+              ? [[...tracks].sort((a, b) => b.maxArea - a.maxArea)[0]]
+              : [];
 
       const embeddings = selectedTracks
         .map((track) => averageNormalizedEmbeddings(track.vectors))
@@ -299,9 +324,11 @@ export default function FaceScanner({
       if (embeddings.length === 0) {
         setScanError('No face detected. Face the light and center your face(s) in the frame.');
         setScanning(false);
+        setScanPhase('');
         return;
       }
 
+      setScanPhase('Matching photos...');
       const response = await fetch('/api/match', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -317,6 +344,7 @@ export default function FaceScanner({
       if (!response.ok) {
         setScanError(data.error || 'Matching request failed. Please try again.');
         setScanning(false);
+        setScanPhase('');
         return;
       }
 
@@ -334,6 +362,7 @@ export default function FaceScanner({
       console.error('[FaceScanner] Scan failed:', err);
       setScanError('Scan failed. Keep still in clear lighting and try again.');
       setScanning(false);
+      setScanPhase('');
     }
   }
 
@@ -472,7 +501,9 @@ export default function FaceScanner({
                 playsInline
                 muted
                 onLoadedMetadata={handleVideoReady}
+                onLoadedData={handleVideoReady}
                 onCanPlay={handleVideoReady}
+                onPlaying={handleVideoReady}
                 style={{ transform: facingMode === 'user' ? 'scaleX(-1)' : 'none' }}
                 className={`w-full h-full object-cover transition-opacity duration-300 ${
                   cameraReady && !cameraError ? 'opacity-100' : 'opacity-0'
@@ -587,7 +618,7 @@ export default function FaceScanner({
               className="w-full min-h-[50px] bg-gradient-to-r from-[#C81E3A] to-[#E11D48] hover:from-[#A6162F] hover:to-[#BE123C] disabled:from-[#F3D1D8] disabled:to-[#F3D1D8] disabled:text-[#9F737C] text-white font-semibold text-sm tracking-wide rounded-xl shadow-[0_10px_24px_-10px_rgba(200,30,58,0.65)] disabled:shadow-none transition-all flex items-center justify-center gap-2 cursor-pointer disabled:cursor-not-allowed"
             >
               <ScanFace className="w-4 h-4" />
-              <span>{scanning ? 'Scanning & Matching...' : 'Scan Face(s)'}</span>
+              <span>{scanning ? scanPhase || 'Scanning...' : 'Scan Face(s)'}</span>
             </button>
 
             <p className="text-[11px] text-[#784B54] text-center leading-relaxed">

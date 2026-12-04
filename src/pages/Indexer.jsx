@@ -211,7 +211,7 @@ function validateBinaryPair(meta, binBytes) {
 
   if (meta.dim !== FACE_EMBEDDING_DIM) {
     throw new Error(
-      `This index uses ${meta.dim}-D embeddings from an older model. Re-index with the upgraded ResNet-34 engine (${FACE_EMBEDDING_DIM}-D).`
+      `This index uses ${meta.dim}-D embeddings from an older model. Re-index with the InsightFace ArcFace engine (${FACE_EMBEDDING_DIM}-D).`
     );
   }
 
@@ -241,7 +241,7 @@ async function detectImageOnCanvas(source, reusableCanvas) {
   }
 
   return detectFacesWithDescriptors(reusableCanvas, {
-    minConfidence: 0.35,
+    minConfidence: 0.45,
     maxResults: 50,
   });
 }
@@ -290,7 +290,7 @@ function DriveThumbCard({ id, score, label }) {
 export default function Indexer() {
   const [activeTab, setActiveTab] = useState('indexer');
 
-  // Shared ResNet-34 face engine canvas & status
+  // Shared InsightFace ArcFace (512-D) face engine canvas & status
   const reusableCanvasRef = useRef(null);
   const [engineStatus, setEngineStatus] = useState('IDLE');
 
@@ -348,7 +348,7 @@ export default function Indexer() {
   const [calBinFile, setCalBinFile] = useState(null);
   const [calUploadedIndex, setCalUploadedIndex] = useState(null); // { meta, embeddings, faceCount }
   const [calibratorError, setCalibratorError] = useState('');
-  const [threshold, setThreshold] = useState(0.58);
+  const [threshold, setThreshold] = useState(0.38);
   const [scoredPhotos, setScoredPhotos] = useState([]);
   const [testSelfiePreview, setTestSelfiePreview] = useState('');
   const [testBusy, setTestBusy] = useState(false);
@@ -1792,17 +1792,17 @@ export default function Indexer() {
               <div className="space-y-1.5">
                 <input
                   type="range"
-                  min="0.30"
-                  max="0.90"
+                  min="0.15"
+                  max="0.80"
                   step="0.01"
                   value={threshold}
                   onChange={(e) => setThreshold(Number(e.target.value))}
                   className="w-full accent-[#C81E3A] cursor-pointer"
                 />
                 <div className="flex justify-between font-mono text-[11px] text-[#8E5D67]">
-                  <span>0.30 (Looser)</span>
-                  <span>0.58 (Default)</span>
-                  <span>0.90 (Stricter)</span>
+                  <span>0.15 (Looser)</span>
+                  <span>0.38 (Default)</span>
+                  <span>0.80 (Stricter)</span>
                 </div>
               </div>
 
