@@ -15,7 +15,7 @@ import {
 import Lightbox from './Lightbox.jsx';
 
 const BATCH_SIZE = 24;
-const DOWNLOAD_STAGGER_MS = 800;
+const DOWNLOAD_STAGGER_MS = 650;
 const IFRAME_CLEANUP_MS = 60000;
 
 function compareMatchesTimeAsc(a, b) {
@@ -33,7 +33,9 @@ function compareMatchesTimeAsc(a, b) {
 }
 
 function getDriveDownloadUrl(id) {
-  return `https://drive.google.com/uc?export=download&id=${encodeURIComponent(id)}`;
+  return `https://drive.usercontent.google.com/download?id=${encodeURIComponent(
+    id
+  )}&export=download&confirm=t`;
 }
 
 function PhotoCard({
@@ -135,12 +137,12 @@ function PhotoCard({
           </span>
         )}
 
-        {/* Quick download button (normal mode only) */}
+        {/* One-click direct download button (normal mode only) */}
         {!selectMode && (
           <a
             href={downloadUrl}
-            target="_blank"
-            rel="noopener noreferrer"
+            download
+            referrerPolicy="no-referrer"
             aria-label={`Download original photo ${index + 1}`}
             onClick={(e) => e.stopPropagation()}
             className="absolute bottom-2.5 right-2.5 min-h-[44px] min-w-[44px] bg-white/95 hover:bg-[#C81E3A] text-[#C81E3A] hover:text-white border border-[#F3D1D8] rounded-full shadow-sm flex items-center justify-center transition-colors"
@@ -246,8 +248,8 @@ export default function PhotoGallery({
   function triggerSingleAnchorDownload(id) {
     const link = document.createElement('a');
     link.href = getDriveDownloadUrl(id);
-    link.target = '_blank';
-    link.rel = 'noopener noreferrer';
+    link.download = '';
+    link.referrerPolicy = 'no-referrer';
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -271,8 +273,7 @@ export default function PhotoGallery({
     cleanupTimersRef.current.push(timerId);
   }
 
-  async function handleDownloadSelected() {
-    const idsToDownload = sortedMatches.filter((m) => selectedIds.has(m.id)).map((m) => m.id);
+  async function startBatchDownload(idsToDownload) {
     if (idsToDownload.length === 0 || batchDownloading) return;
 
     if (idsToDownload.length === 1) {
@@ -295,6 +296,16 @@ export default function PhotoGallery({
     }
 
     setBatchDownloading(false);
+  }
+
+  function handleDownloadSelected() {
+    const idsToDownload = sortedMatches.filter((m) => selectedIds.has(m.id)).map((m) => m.id);
+    startBatchDownload(idsToDownload);
+  }
+
+  function handleDownloadAll() {
+    const idsToDownload = sortedMatches.map((m) => m.id);
+    startBatchDownload(idsToDownload);
   }
 
   return (
@@ -386,38 +397,72 @@ export default function PhotoGallery({
           </div>
         ) : (
           <>
-            {sortedMatches.length > 1 && (
-              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-3.5 sm:mb-4 pb-3 border-b border-[#F3D1D8]">
-                <div className="flex items-center gap-1.5 text-xs font-medium text-[#784B54]">
-                  <Clock className="w-3.5 h-3.5 text-[#C81E3A]" aria-hidden="true" />
-                  <span>Sort photos</span>
-                </div>
-                <div className="grid grid-cols-3 w-full sm:w-auto sm:inline-flex rounded-full border border-[#F3D1D8] bg-[#FFF3F5] p-0.5">
-                  {[
-                    { id: 'oldest', label: 'Oldest First' },
-                    { id: 'newest', label: 'Newest First' },
-                    { id: 'best', label: 'Best Match' },
-                  ].map((option) => (
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 mb-3.5 sm:mb-4 pb-3 border-b border-[#F3D1D8]">
+              {!selectMode && (
+                <div className="flex items-center gap-2">
+                  {batchDownloading ? (
                     <button
-                      key={option.id}
                       type="button"
                       onClick={() => {
-                        setSortOrder(option.id);
-                        setLightboxIndex(null);
+                        batchCancelRef.current = true;
                       }}
-                      aria-pressed={sortOrder === option.id}
-                      className={`min-h-[38px] sm:min-h-[34px] px-2 sm:px-3 rounded-full text-[11px] sm:text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
-                        sortOrder === option.id
-                          ? 'bg-[#C81E3A] text-white shadow-xs'
-                          : 'text-[#784B54] hover:text-[#2A0D13]'
-                      }`}
+                      className="w-full sm:w-auto min-h-[42px] px-4 bg-[#FFF1F3] hover:bg-[#FFE4E9] border border-[#F43F5E]/40 text-[#9F1239] font-semibold text-xs rounded-full flex items-center justify-center gap-2 cursor-pointer"
                     >
-                      {option.label}
+                      <X className="w-4 h-4" />
+                      <span>
+                        Downloading {batchProgress.current} / {batchProgress.total} (Stop)
+                      </span>
                     </button>
-                  ))}
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={handleDownloadAll}
+                      className="w-full sm:w-auto min-h-[42px] px-4 bg-[#C81E3A] hover:bg-[#A6162F] text-white font-semibold text-xs rounded-full flex items-center justify-center gap-2 cursor-pointer shadow-xs transition-colors"
+                    >
+                      <Download className="w-4 h-4" />
+                      <span>
+                        {sortedMatches.length === 1
+                          ? 'Download Photo'
+                          : `Download All (${sortedMatches.length})`}
+                      </span>
+                    </button>
+                  )}
                 </div>
-              </div>
-            )}
+              )}
+
+              {sortedMatches.length > 1 && (
+                <div className="flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-2">
+                  <div className="flex items-center gap-1.5 text-xs font-medium text-[#784B54]">
+                    <Clock className="w-3.5 h-3.5 text-[#C81E3A]" aria-hidden="true" />
+                    <span>Sort</span>
+                  </div>
+                  <div className="grid grid-cols-3 w-full sm:w-auto sm:inline-flex rounded-full border border-[#F3D1D8] bg-[#FFF3F5] p-0.5">
+                    {[
+                      { id: 'oldest', label: 'Oldest First' },
+                      { id: 'newest', label: 'Newest First' },
+                      { id: 'best', label: 'Best Match' },
+                    ].map((option) => (
+                      <button
+                        key={option.id}
+                        type="button"
+                        onClick={() => {
+                          setSortOrder(option.id);
+                          setLightboxIndex(null);
+                        }}
+                        aria-pressed={sortOrder === option.id}
+                        className={`min-h-[38px] sm:min-h-[34px] px-2 sm:px-3 rounded-full text-[11px] sm:text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                          sortOrder === option.id
+                            ? 'bg-[#C81E3A] text-white shadow-xs'
+                            : 'text-[#784B54] hover:text-[#2A0D13]'
+                        }`}
+                      >
+                        {option.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
 
             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5 sm:gap-4">
               {visibleMatches.map((match, idx) => (

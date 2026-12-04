@@ -198,9 +198,9 @@ export default function Lightbox({ matches, currentIndex, onClose, onNavigate })
     return null;
   }
 
-  const downloadUrl = `https://drive.google.com/uc?export=download&id=${encodeURIComponent(
+  const downloadUrl = `https://drive.usercontent.google.com/download?id=${encodeURIComponent(
     current.id
-  )}`;
+  )}&export=download&confirm=t`;
   const driveViewUrl = `https://drive.google.com/file/d/${encodeURIComponent(current.id)}/view`;
   const canWebShare = typeof navigator !== 'undefined' && typeof navigator.share === 'function';
 
@@ -249,8 +249,8 @@ export default function Lightbox({ matches, currentIndex, onClose, onNavigate })
 
           <a
             href={downloadUrl}
-            target="_blank"
-            rel="noopener noreferrer"
+            download
+            referrerPolicy="no-referrer"
             aria-label="Download Original"
             className="min-h-[44px] px-3.5 sm:px-4 bg-[#C81E3A] hover:bg-[#A6162F] text-white font-semibold text-xs rounded-full flex items-center gap-1.5 shadow-xs"
           >
