@@ -1,61 +1,124 @@
 @import "tailwindcss";
 
+@theme {
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
 @layer base {
   :root {
-    color-scheme: light;
+    color-scheme: dark;
   }
 
   html,
   body {
-    background-color: #fffbfb;
-    color: #2a0d13;
-    overflow-x: hidden;
-    overscroll-behavior-y: none;
+    background-color: #09090b;
+    color: #f4f4f5;
+    font-family: var(--font-sans);
     -webkit-tap-highlight-color: transparent;
-    font-family:
-      'Plus Jakarta Sans',
-      ui-sans-serif,
-      system-ui,
-      -apple-system,
-      BlinkMacSystemFont,
-      "Segoe UI",
-      Roboto,
-      "Helvetica Neue",
-      Arial,
-      sans-serif;
+    overscroll-behavior-y: contain;
   }
 
   button,
-  a {
+  a,
+  [role="button"] {
     touch-action: manipulation;
   }
+}
 
-  *:focus-visible {
-    outline: 2px solid #c81e3a;
-    outline-offset: 2px;
+.bg-dot-grid {
+  background-image: radial-gradient(rgba(255, 255, 255, 0.085) 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+
+@keyframes laserScan {
+  0% {
+    top: 4%;
+    opacity: 0;
+  }
+  10% {
+    opacity: 1;
+  }
+  90% {
+    opacity: 1;
+  }
+  100% {
+    top: 94%;
+    opacity: 0;
   }
 }
 
-.font-display {
-  font-family: 'Playfair Display', Georgia, Cambria, "Times New Roman", serif;
+.animate-laser-scan {
+  animation: laserScan 2.1s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  will-change: top, opacity;
 }
 
-@keyframes heartPulse {
-  0%,
+@keyframes shimmer {
+  0% {
+    background-position: 200% 0;
+  }
   100% {
-    transform: scale(1);
+    background-position: -200% 0;
+  }
+}
+
+.skeleton-shimmer {
+  background-color: rgba(255, 255, 255, 0.03);
+  background-image: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0.02) 0%,
+    rgba(255, 255, 255, 0.08) 50%,
+    rgba(255, 255, 255, 0.02) 100%
+  );
+  background-size: 200% 100%;
+  animation: shimmer 1.6s linear infinite;
+}
+
+@keyframes borderFlow {
+  0% {
+    background-position: 0% 50%;
   }
   50% {
-    transform: scale(1.1);
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0% 50%;
   }
 }
 
-.animate-heart-pulse {
-  animation: heartPulse 2.4s ease-in-out infinite;
+.spotlight-card {
+  position: relative;
+}
+
+.spotlight-card::before {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  padding: 1px;
+  background: linear-gradient(120deg, #6366f1, #a855f7, #22d3ee, #6366f1);
+  background-size: 240% 240%;
+  opacity: 0;
+  transition: opacity 0.3s ease;
+  pointer-events: none;
+  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+}
+
+.spotlight-card:hover::before,
+.spotlight-card:focus-within::before,
+.spotlight-card-active::before {
+  opacity: 0.9;
+  animation: borderFlow 3.5s ease infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .animate-heart-pulse {
+  .animate-laser-scan,
+  .skeleton-shimmer,
+  .spotlight-card:hover::before,
+  .spotlight-card:focus-within::before,
+  .spotlight-card-active::before {
     animation: none;
   }
 }

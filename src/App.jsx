@@ -27,8 +27,8 @@ export default function App() {
     return (
       <Suspense
         fallback={
-          <div className="min-h-dvh w-full bg-[#FFFBFB] flex items-center justify-center">
-            <span className="font-mono text-xs uppercase tracking-widest text-[#C81E3A]">
+          <div className="min-h-dvh w-full bg-[#09090B] flex items-center justify-center">
+            <span className="font-mono text-xs uppercase tracking-widest text-zinc-400">
               Loading Local Indexer...
             </span>
           </div>
