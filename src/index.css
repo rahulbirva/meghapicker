@@ -1,82 +1,61 @@
 @import "tailwindcss";
 
-@theme {
-  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
-}
-
 @layer base {
   :root {
-    color-scheme: dark;
+    color-scheme: light;
   }
 
   html,
   body {
-    background-color: #09090b;
-    color: #f4f4f5;
-    font-family: var(--font-sans);
+    background-color: #fffbfb;
+    color: #2a0d13;
+    overflow-x: hidden;
+    overscroll-behavior-y: none;
     -webkit-tap-highlight-color: transparent;
-    overscroll-behavior-y: contain;
+    font-family:
+      'Plus Jakarta Sans',
+      ui-sans-serif,
+      system-ui,
+      -apple-system,
+      BlinkMacSystemFont,
+      "Segoe UI",
+      Roboto,
+      "Helvetica Neue",
+      Arial,
+      sans-serif;
   }
 
   button,
-  a,
-  [role="button"] {
+  a {
     touch-action: manipulation;
   }
+
+  *:focus-visible {
+    outline: 2px solid #c81e3a;
+    outline-offset: 2px;
+  }
 }
 
-.bg-dot-grid {
-  background-image: radial-gradient(rgba(255, 255, 255, 0.05) 1px, transparent 1px);
-  background-size: 24px 24px;
+.font-display {
+  font-family: 'Playfair Display', Georgia, Cambria, "Times New Roman", serif;
 }
 
-@keyframes laserScan {
-  0% {
-    top: 4%;
-    opacity: 0;
-  }
-  10% {
-    opacity: 1;
-  }
-  90% {
-    opacity: 1;
-  }
+@keyframes heartPulse {
+  0%,
   100% {
-    top: 94%;
-    opacity: 0;
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.1);
   }
 }
 
-.animate-laser-scan {
-  animation: laserScan 2.1s cubic-bezier(0.4, 0, 0.2, 1) infinite;
-  will-change: top, opacity;
-}
-
-@keyframes shimmer {
-  0% {
-    background-position: 200% 0;
-  }
-  100% {
-    background-position: -200% 0;
-  }
-}
-
-.skeleton-shimmer {
-  background-color: rgba(255, 255, 255, 0.03);
-  background-image: linear-gradient(
-    90deg,
-    rgba(255, 255, 255, 0.02) 0%,
-    rgba(255, 255, 255, 0.08) 50%,
-    rgba(255, 255, 255, 0.02) 100%
-  );
-  background-size: 200% 100%;
-  animation: shimmer 1.6s linear infinite;
+.animate-heart-pulse {
+  animation: heartPulse 2.4s ease-in-out infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .animate-laser-scan,
-  .skeleton-shimmer {
+  .animate-heart-pulse {
     animation: none;
   }
 }

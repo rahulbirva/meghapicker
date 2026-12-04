@@ -19,34 +19,16 @@ function getPreviewUrl(id, retrySeed = 0) {
 export default function Lightbox({ matches, currentIndex, onClose, onNavigate }) {
   const [retrySeed, setRetrySeed] = useState(0);
   const [imgStatus, setImgStatus] = useState('loading');
-  const [dragX, setDragX] = useState(0);
-  const [isDragging, setIsDragging] = useState(false);
-
-  const imgRef = useRef(null);
-  const gestureRef = useRef(null);
-  const wasSwipeRef = useRef(false);
+  const touchStartXRef = useRef(null);
 
   const current = matches[currentIndex];
   const hasPrev = currentIndex > 0;
   const hasNext = currentIndex < matches.length - 1;
 
-  const previewUrl = current ? getPreviewUrl(current.id, retrySeed) : '';
-
   useEffect(() => {
     setImgStatus('loading');
     setRetrySeed(0);
-    setDragX(0);
-    setIsDragging(false);
-    gestureRef.current = null;
   }, [currentIndex, current?.id]);
-
-  // Handle cached/preloaded adjacent images immediately on index change
-  useEffect(() => {
-    const el = imgRef.current;
-    if (el && el.complete && el.naturalWidth > 0) {
-      setImgStatus('loaded');
-    }
-  }, [previewUrl]);
 
   // Preload adjacent full previews for instant swipe/arrow navigation
   useEffect(() => {
@@ -83,15 +65,12 @@ export default function Lightbox({ matches, currentIndex, onClose, onNavigate })
     return null;
   }
 
+  const previewUrl = getPreviewUrl(current.id, retrySeed);
   const downloadUrl = `https://drive.google.com/uc?export=download&id=${encodeURIComponent(
     current.id
   )}`;
   const driveViewUrl = `https://drive.google.com/file/d/${encodeURIComponent(current.id)}/view`;
   const canWebShare = typeof navigator !== 'undefined' && typeof navigator.share === 'function';
-  const confidencePct =
-    typeof current.score === 'number' && !Number.isNaN(current.score)
-      ? Math.round(Math.max(0, Math.min(1, current.score)) * 100)
-      : null;
 
   async function handleShare() {
     if (!canWebShare) return;
@@ -109,85 +88,20 @@ export default function Lightbox({ matches, currentIndex, onClose, onNavigate })
   }
 
   function handleTouchStart(e) {
-    if (e.touches.length !== 1) {
-      gestureRef.current = null;
-      setDragX(0);
-      setIsDragging(false);
-      return;
-    }
-
-    if (e.target instanceof Element && e.target.closest('button, a')) {
-      return;
-    }
-
-    const touch = e.touches[0];
-    gestureRef.current = {
-      startX: touch.clientX,
-      startY: touch.clientY,
-      lastDeltaX: 0,
-      lock: null,
-    };
+    touchStartXRef.current = e.changedTouches?.[0]?.clientX ?? null;
   }
 
-  function handleTouchMove(e) {
-    const g = gestureRef.current;
-    if (!g) return;
+  function handleTouchEnd(e) {
+    const startX = touchStartXRef.current;
+    const endX = e.changedTouches?.[0]?.clientX;
+    touchStartXRef.current = null;
+    if (typeof startX !== 'number' || typeof endX !== 'number') return;
 
-    if (e.touches.length !== 1) {
-      gestureRef.current = null;
-      setDragX(0);
-      setIsDragging(false);
-      return;
-    }
-
-    const touch = e.touches[0];
-    const dx = touch.clientX - g.startX;
-    const dy = touch.clientY - g.startY;
-
-    if (!g.lock) {
-      if (Math.hypot(dx, dy) < 8) return;
-      g.lock = Math.abs(dx) >= Math.abs(dy) ? 'x' : 'y';
-    }
-
-    if (g.lock !== 'x') return;
-
-    const atBoundary = (!hasPrev && dx > 0) || (!hasNext && dx < 0);
-    const visualDx = atBoundary ? dx * 0.25 : dx;
-
-    g.lastDeltaX = dx;
-    setIsDragging(true);
-    setDragX(visualDx);
-  }
-
-  function finishTouchGesture(e) {
-    const g = gestureRef.current;
-    gestureRef.current = null;
-    setIsDragging(false);
-    setDragX(0);
-
-    if (!g) return;
-
-    const endTouch = e.changedTouches?.[0];
-    const endDx = endTouch ? endTouch.clientX - g.startX : g.lastDeltaX;
-    const endDy = endTouch ? endTouch.clientY - g.startY : 0;
-    const dx = g.lock === 'x' ? g.lastDeltaX || endDx : endDx;
-
-    const isHorizontalSwipe =
-      g.lock === 'x' || (Math.abs(endDx) > 35 && Math.abs(endDx) > Math.abs(endDy) * 1.2);
-
-    if (!isHorizontalSwipe) return;
-
-    if (Math.abs(dx) > 40) {
-      wasSwipeRef.current = true;
-      setTimeout(() => {
-        wasSwipeRef.current = false;
-      }, 150);
-
-      if (dx > 40 && hasPrev) {
-        onNavigate(currentIndex - 1);
-      } else if (dx < -40 && hasNext) {
-        onNavigate(currentIndex + 1);
-      }
+    const deltaX = endX - startX;
+    if (deltaX > 50 && hasPrev) {
+      onNavigate(currentIndex - 1);
+    } else if (deltaX < -50 && hasNext) {
+      onNavigate(currentIndex + 1);
     }
   }
 
@@ -195,27 +109,26 @@ export default function Lightbox({ matches, currentIndex, onClose, onNavigate })
     <div
       role="dialog"
       aria-modal="true"
-      aria-label={`Photo ${currentIndex + 1} of ${matches.length}`}
-      className="fixed inset-0 z-50 bg-[#09090B]/95 flex flex-col select-none"
+      aria-label="Photo preview"
+      onTouchStart={handleTouchStart}
+      onTouchEnd={handleTouchEnd}
+      className="fixed inset-0 z-50 bg-[#1A080D]/95 flex flex-col"
     >
-      {/* Minimal Top Bar */}
-      <div className="flex items-center justify-between gap-2 px-3 pt-[max(0.75rem,env(safe-area-inset-top))] pb-3 sm:px-6 border-b border-white/10 bg-[#09090B]/80 backdrop-blur-md">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <span className="font-mono text-xs sm:text-sm font-medium text-zinc-200">
+      {/* Top bar */}
+      <div className="flex items-center justify-between gap-2 sm:gap-3 px-3 pt-[max(0.625rem,env(safe-area-inset-top))] pb-2.5 sm:px-4 sm:py-3 border-b border-[#F3D1D8] bg-white">
+        <div className="flex items-center gap-3 font-mono text-xs font-semibold shrink-0">
+          <span className="text-[#2A0D13]">
             {currentIndex + 1} / {matches.length}
           </span>
-          {confidencePct !== null && (
-            <span className="font-mono text-xs text-zinc-400">{confidencePct}%</span>
-          )}
         </div>
 
-        <div className="flex items-center gap-1.5 sm:gap-2">
+        <div className="flex items-center gap-2">
           {canWebShare && (
             <button
               type="button"
               onClick={handleShare}
               aria-label="Share photo"
-              className="min-h-[38px] min-w-[38px] sm:px-3 bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 rounded-full text-xs font-medium text-zinc-200 flex items-center justify-center gap-1.5 transition cursor-pointer"
+              className="min-h-[44px] px-3 sm:px-3.5 bg-[#FFF3F5] hover:bg-[#FFE4E9] border border-[#F3D1D8] text-[#C81E3A] font-semibold text-xs rounded-full flex items-center gap-1.5 cursor-pointer"
             >
               <Share2 className="w-4 h-4" />
               <span className="hidden sm:inline">Share</span>
@@ -226,68 +139,57 @@ export default function Lightbox({ matches, currentIndex, onClose, onNavigate })
             href={downloadUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className="min-h-[38px] px-3.5 bg-white hover:bg-zinc-200 text-zinc-950 rounded-full text-xs font-semibold flex items-center gap-1.5 transition"
+            aria-label="Download Original"
+            className="min-h-[44px] px-3.5 sm:px-4 bg-[#C81E3A] hover:bg-[#A6162F] text-white font-semibold text-xs rounded-full flex items-center gap-1.5 shadow-xs"
           >
             <Download className="w-4 h-4" />
-            <span>Download</span>
+            <span className="sm:hidden">Download</span>
+            <span className="hidden sm:inline">Download Original</span>
           </a>
 
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close photo viewer"
-            className="min-h-[38px] min-w-[38px] rounded-full bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 text-zinc-200 flex items-center justify-center transition cursor-pointer"
+            aria-label="Close lightbox"
+            className="min-h-[44px] min-w-[44px] bg-[#FFF8F9] hover:bg-[#FFE4E9] border border-[#F3D1D8] text-[#2A0D13] rounded-full flex items-center justify-center cursor-pointer"
           >
-            <X className="w-4 h-4" />
+            <X className="w-5 h-5" />
           </button>
         </div>
       </div>
 
-      {/* Swipeable Main Photo Stage */}
+      {/* Main image stage */}
       <div
-        style={{ touchAction: 'none' }}
-        onTouchStart={handleTouchStart}
-        onTouchMove={handleTouchMove}
-        onTouchEnd={finishTouchGesture}
-        onTouchCancel={finishTouchGesture}
         className="relative flex-1 flex items-center justify-center p-2 sm:p-8 overflow-hidden"
         onClick={(e) => {
-          if (wasSwipeRef.current) return;
           if (e.target === e.currentTarget) {
             onClose();
           }
         }}
       >
-        {hasPrev && (
-          <button
-            type="button"
-            onClick={() => onNavigate(currentIndex - 1)}
-            aria-label="Previous photo"
-            className="hidden sm:flex absolute left-4 z-20 w-10 h-10 rounded-full bg-white/[0.06] hover:bg-white/[0.14] border border-white/10 text-zinc-200 items-center justify-center transition cursor-pointer"
-          >
-            <ChevronLeft className="w-5 h-5" />
-          </button>
-        )}
-
         {imgStatus === 'loading' && (
-          <div
-            className="absolute inset-6 sm:inset-14 max-w-2xl max-h-[75vh] m-auto rounded-xl skeleton-shimmer pointer-events-none"
-            aria-hidden="true"
-          />
+          <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+            <span className="font-mono text-xs uppercase tracking-widest text-[#F3D1D8]">
+              Loading Full Preview...
+            </span>
+          </div>
         )}
 
         {imgStatus === 'error' ? (
-          <div className="max-w-sm rounded-2xl bg-white/[0.04] border border-white/10 p-6 text-center text-zinc-200">
-            <ImageOff className="w-7 h-7 text-zinc-500 mx-auto mb-3" />
-            <p className="text-sm mb-4">Preview unavailable.</p>
-            <div className="flex flex-wrap items-center justify-center gap-2">
+          <div className="bg-white border border-[#F3D1D8] rounded-2xl p-6 text-center max-w-sm shadow-lg">
+            <ImageOff className="w-8 h-8 text-[#C81E3A] mx-auto mb-3" />
+            <p className="text-sm font-semibold text-[#2A0D13] mb-1">Preview failed to load</p>
+            <p className="text-xs text-[#784B54] mb-4">
+              Google Drive may have rate-limited this preview request.
+            </p>
+            <div className="flex items-center justify-center gap-2">
               <button
                 type="button"
                 onClick={() => {
                   setImgStatus('loading');
                   setRetrySeed((s) => s + 1);
                 }}
-                className="min-h-[38px] px-3.5 bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-zinc-200 rounded-full text-xs font-medium flex items-center gap-1.5 cursor-pointer"
+                className="min-h-[44px] px-4 bg-[#C81E3A] hover:bg-[#A6162F] text-white font-semibold text-xs rounded-full flex items-center gap-1.5 cursor-pointer"
               >
                 <RefreshCw className="w-3.5 h-3.5" />
                 <span>Retry</span>
@@ -296,7 +198,7 @@ export default function Lightbox({ matches, currentIndex, onClose, onNavigate })
                 href={driveViewUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="min-h-[38px] px-3.5 bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-zinc-200 rounded-full text-xs font-medium flex items-center gap-1.5"
+                className="min-h-[44px] px-4 bg-[#FFF3F5] hover:bg-[#FFE4E9] border border-[#F3D1D8] text-[#C81E3A] font-semibold text-xs rounded-full flex items-center gap-1.5"
               >
                 <ExternalLink className="w-3.5 h-3.5" />
                 <span>Open in Drive</span>
@@ -305,52 +207,60 @@ export default function Lightbox({ matches, currentIndex, onClose, onNavigate })
           </div>
         ) : (
           <img
-            ref={imgRef}
-            key={previewUrl}
             src={previewUrl}
-            alt={`Matched photo ${currentIndex + 1}`}
+            alt={`Matched event photo ${currentIndex + 1}`}
             referrerPolicy="no-referrer"
-            draggable={false}
             onLoad={() => setImgStatus('loaded')}
             onError={() => setImgStatus('error')}
-            style={{
-              transform: dragX !== 0 ? `translate3d(${dragX}px, 0, 0)` : undefined,
-            }}
-            className={`max-h-full max-w-full object-contain rounded-lg select-none ${
-              isDragging ? '' : 'transition-[transform,opacity] duration-200 ease-out'
-            } ${imgStatus === 'loaded' ? 'opacity-100' : 'opacity-0'}`}
+            className={`max-h-full max-w-full object-contain rounded-lg border border-white/15 bg-black/40 transition-opacity duration-200 ${
+              imgStatus === 'loaded' ? 'opacity-100' : 'opacity-0'
+            }`}
           />
         )}
 
-        {hasNext && (
-          <button
-            type="button"
-            onClick={() => onNavigate(currentIndex + 1)}
-            aria-label="Next photo"
-            className="hidden sm:flex absolute right-4 z-20 w-10 h-10 rounded-full bg-white/[0.06] hover:bg-white/[0.14] border border-white/10 text-zinc-200 items-center justify-center transition cursor-pointer"
-          >
-            <ChevronRight className="w-5 h-5" />
-          </button>
-        )}
-      </div>
-
-      {/* Minimal Mobile Bottom Navigation */}
-      <div className="sm:hidden flex items-center justify-between gap-3 px-4 pt-2 pb-[max(0.875rem,env(safe-area-inset-bottom))] border-t border-white/10 bg-[#09090B]/85">
+        {/* Desktop side navigation buttons */}
         <button
           type="button"
+          onClick={() => hasPrev && onNavigate(currentIndex - 1)}
           disabled={!hasPrev}
-          onClick={() => onNavigate(currentIndex - 1)}
-          className="min-h-[40px] px-4 rounded-full bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 text-xs font-medium text-zinc-200 flex items-center gap-1 disabled:opacity-35 cursor-pointer"
+          aria-label="Previous photo"
+          className="hidden sm:flex absolute left-5 top-1/2 -translate-y-1/2 min-h-[48px] min-w-[48px] bg-white/95 hover:bg-[#FFF1F3] disabled:opacity-30 border border-[#F3D1D8] text-[#C81E3A] rounded-full shadow-md items-center justify-center cursor-pointer disabled:cursor-not-allowed"
+        >
+          <ChevronLeft className="w-5 h-5" />
+        </button>
+
+        <button
+          type="button"
+          onClick={() => hasNext && onNavigate(currentIndex + 1)}
+          disabled={!hasNext}
+          aria-label="Next photo"
+          className="hidden sm:flex absolute right-5 top-1/2 -translate-y-1/2 min-h-[48px] min-w-[48px] bg-white/95 hover:bg-[#FFF1F3] disabled:opacity-30 border border-[#F3D1D8] text-[#C81E3A] rounded-full shadow-md items-center justify-center cursor-pointer disabled:cursor-not-allowed"
+        >
+          <ChevronRight className="w-5 h-5" />
+        </button>
+      </div>
+
+      {/* Mobile thumb-friendly bottom navigation bar */}
+      <div className="flex sm:hidden items-center justify-between gap-3 px-3 pt-2.5 pb-[max(0.75rem,env(safe-area-inset-bottom))] bg-white border-t border-[#F3D1D8]">
+        <button
+          type="button"
+          onClick={() => hasPrev && onNavigate(currentIndex - 1)}
+          disabled={!hasPrev}
+          aria-label="Previous photo"
+          className="min-h-[44px] px-4 bg-[#FFF3F5] hover:bg-[#FFE4E9] disabled:opacity-35 border border-[#F3D1D8] text-[#C81E3A] font-semibold text-xs rounded-full flex items-center gap-1 cursor-pointer disabled:cursor-not-allowed"
         >
           <ChevronLeft className="w-4 h-4" />
           <span>Prev</span>
         </button>
 
+        <span className="text-[11px] font-medium text-[#784B54]">Swipe photo</span>
+
         <button
           type="button"
+          onClick={() => hasNext && onNavigate(currentIndex + 1)}
           disabled={!hasNext}
-          onClick={() => onNavigate(currentIndex + 1)}
-          className="min-h-[40px] px-4 rounded-full bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 text-xs font-medium text-zinc-200 flex items-center gap-1 disabled:opacity-35 cursor-pointer"
+          aria-label="Next photo"
+          className="min-h-[44px] px-4 bg-[#FFF3F5] hover:bg-[#FFE4E9] disabled:opacity-35 border border-[#F3D1D8] text-[#C81E3A] font-semibold text-xs rounded-full flex items-center gap-1 cursor-pointer disabled:cursor-not-allowed"
         >
           <span>Next</span>
           <ChevronRight className="w-4 h-4" />

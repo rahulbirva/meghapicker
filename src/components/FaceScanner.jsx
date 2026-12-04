@@ -1,12 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import {
-  AlertTriangle,
-  Camera,
-  RefreshCw,
-  ScanFace,
-  SwitchCamera,
-  Upload,
-} from 'lucide-react';
+import { AlertTriangle, Camera, RefreshCw, ScanFace, SwitchCamera } from 'lucide-react';
 import { cosineSimilarity } from '../../lib/matcher.js';
 import {
   FACE_EMBEDDING_DIM,
@@ -19,87 +12,43 @@ const SCAN_FRAMES = 3;
 const FRAME_DELAY_MS = 140;
 const MAX_SCAN_FACES = 5;
 const MIN_SCAN_CONFIDENCE = 0.6;
-const MIN_UPLOAD_CONFIDENCE = 0.45;
 const MIN_SCAN_FACE_PX = 64;
 const MIN_SCAN_FACE_RATIO = 0.12;
 const SAME_TRACK_COSINE = 0.94;
 const MAX_TRACK_CENTER_SHIFT = 0.22;
-const MAX_UPLOAD_EDGE_PX = 1200;
 
-const SCAN_STEP_LABELS = {
-  1: 'Detecting face...',
-  2: 'Extracting facial embeddings...',
-  3: 'Matching gallery...',
-};
-
-async function drawImageFileToCanvas(file, canvas) {
-  let width = 0;
-  let height = 0;
-  let source = null;
-  let bitmap = null;
-  let tempUrl = '';
-
-  try {
-    if (typeof createImageBitmap === 'function') {
-      bitmap = await createImageBitmap(file);
-      width = bitmap.width;
-      height = bitmap.height;
-      source = bitmap;
-    } else {
-      tempUrl = URL.createObjectURL(file);
-      const img = await new Promise((resolve, reject) => {
-        const el = new Image();
-        el.onload = () => resolve(el);
-        el.onerror = () => reject(new Error('Could not decode uploaded image'));
-        el.src = tempUrl;
-      });
-      width = img.naturalWidth || img.width;
-      height = img.naturalHeight || img.height;
-      source = img;
-    }
-
-    if (!width || !height) {
-      throw new Error('Uploaded image has empty dimensions');
-    }
-
-    const scale = Math.min(1, MAX_UPLOAD_EDGE_PX / Math.max(width, height));
-    canvas.width = Math.max(1, Math.round(width * scale));
-    canvas.height = Math.max(1, Math.round(height * scale));
-
-    const ctx = canvas.getContext('2d', { willReadFrequently: true });
-    if (!ctx) {
-      throw new Error('Could not acquire 2D canvas context');
-    }
-    ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
-  } finally {
-    if (bitmap && typeof bitmap.close === 'function') {
-      bitmap.close();
-    }
-    if (tempUrl) {
-      URL.revokeObjectURL(tempUrl);
-    }
-  }
+function HeartSvg({ className = 'w-4 h-4', filled = true }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill={filled ? 'currentColor' : 'none'}
+      stroke={filled ? 'none' : 'currentColor'}
+      strokeWidth={filled ? undefined : 1.75}
+      className={className}
+      aria-hidden="true"
+    >
+      <path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z" />
+    </svg>
+  );
 }
 
-export default function FaceScanner({ indexedPhotos, onMatchComplete }) {
+export default function FaceScanner({
+  indexedPhotos,
+  onMatchComplete,
+}) {
   const videoRef = useRef(null);
   const canvasRef = useRef(null);
   const streamRef = useRef(null);
-  const uploadInputRef = useRef(null);
-  const uploadedFileRef = useRef(null);
-  const previewUrlRef = useRef('');
 
+  const [modelStage, setModelStage] = useState('LOADING MODELS');
   const [modelsReady, setModelsReady] = useState(false);
   const [cameraReady, setCameraReady] = useState(false);
   const [cameraError, setCameraError] = useState('');
   const [scanError, setScanError] = useState('');
   const [scanning, setScanning] = useState(false);
-  const [scanStep, setScanStep] = useState(0);
   const [cameraAttempt, setCameraAttempt] = useState(0);
   const [facingMode, setFacingMode] = useState('user');
   const [matchMode, setMatchMode] = useState('any');
-  const [uploadedPreviewUrl, setUploadedPreviewUrl] = useState('');
-  const [isDraggingOver, setIsDraggingOver] = useState(false);
 
   const stopCameraTracks = useCallback(() => {
     const activeStream = streamRef.current;
@@ -119,37 +68,23 @@ export default function FaceScanner({ indexedPhotos, onMatchComplete }) {
     setCameraReady(false);
   }, []);
 
-  const clearUploadedPhoto = useCallback(() => {
-    if (previewUrlRef.current) {
-      URL.revokeObjectURL(previewUrlRef.current);
-      previewUrlRef.current = '';
-    }
-    uploadedFileRef.current = null;
-    setUploadedPreviewUrl('');
-    setScanError('');
-  }, []);
-
-  useEffect(() => {
-    return () => {
-      if (previewUrlRef.current) {
-        URL.revokeObjectURL(previewUrlRef.current);
-        previewUrlRef.current = '';
-      }
-    };
-  }, []);
-
   // Load & warm up ResNet-34 face recognition models once on mount
   useEffect(() => {
     let active = true;
 
     async function initEngine() {
       try {
-        await loadFaceEngine();
+        await loadFaceEngine((stage) => {
+          if (active) setModelStage(stage);
+        });
         if (!active) return;
+
         setModelsReady(true);
+        setModelStage('MODELS READY');
       } catch (err) {
         if (!active) return;
         console.error('[FaceScanner] Model initialization failed:', err);
+        setModelStage('MODEL ERROR');
         setScanError(
           'Could not load face recognition models. Check your internet connection and reload.'
         );
@@ -163,13 +98,8 @@ export default function FaceScanner({ indexedPhotos, onMatchComplete }) {
     };
   }, []);
 
-  // Request camera stream only when in live camera mode
+  // Request front camera and bind stream to <video>
   useEffect(() => {
-    if (uploadedPreviewUrl) {
-      stopCameraTracks();
-      return undefined;
-    }
-
     let active = true;
 
     async function startCamera() {
@@ -182,7 +112,7 @@ export default function FaceScanner({ indexedPhotos, onMatchComplete }) {
         typeof navigator.mediaDevices.getUserMedia !== 'function'
       ) {
         setCameraError(
-          'Camera is unavailable here. Upload a photo instead or open over HTTPS.'
+          'Camera access is unavailable. Open this site over HTTPS (or localhost) in a modern browser.'
         );
         return;
       }
@@ -206,6 +136,7 @@ export default function FaceScanner({ indexedPhotos, onMatchComplete }) {
         const videoEl = videoRef.current;
         if (videoEl) {
           videoEl.srcObject = stream;
+          // Play explicitly for mobile browsers that defer autoPlay
           videoEl.play().catch(() => {});
           if (videoEl.readyState >= 2 && videoEl.videoWidth > 0) {
             setCameraReady(true);
@@ -215,13 +146,19 @@ export default function FaceScanner({ indexedPhotos, onMatchComplete }) {
         if (!active) return;
         const name = err?.name || '';
         if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
-          setCameraError('Camera permission denied. Allow access or upload a photo.');
+          setCameraError(
+            'Camera permission was denied. Allow camera access in your browser settings and tap Retry Camera.'
+          );
         } else if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
-          setCameraError('No camera detected. Upload a photo to scan.');
+          setCameraError('No front camera was detected on this device.');
         } else if (name === 'NotReadableError' || name === 'TrackStartError') {
-          setCameraError('Camera is busy in another app. Retry or upload a photo.');
+          setCameraError(
+            'Your camera is currently in use by another app. Close the other app and tap Retry Camera.'
+          );
         } else {
-          setCameraError('Unable to access camera. You can upload a photo directly.');
+          setCameraError(
+            'Unable to access camera. Ensure camera permissions are enabled over HTTPS.'
+          );
         }
       }
     }
@@ -232,7 +169,7 @@ export default function FaceScanner({ indexedPhotos, onMatchComplete }) {
       active = false;
       stopCameraTracks();
     };
-  }, [cameraAttempt, facingMode, uploadedPreviewUrl, stopCameraTracks]);
+  }, [cameraAttempt, facingMode, stopCameraTracks]);
 
   const handleVideoReady = () => {
     const videoEl = videoRef.current;
@@ -241,96 +178,7 @@ export default function FaceScanner({ indexedPhotos, onMatchComplete }) {
     }
   };
 
-  async function submitEmbeddingsMatch(embeddings, usedMatchMode) {
-    setScanStep(3);
-    const response = await fetch('/api/match', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        action: 'match',
-        embeddings,
-        matchMode: usedMatchMode,
-      }),
-    });
-
-    const data = await response.json().catch(() => ({}));
-
-    if (!response.ok) {
-      setScanError(data.error || 'Matching request failed. Please try again.');
-      setScanning(false);
-      setScanStep(0);
-      return;
-    }
-
-    stopCameraTracks();
-    onMatchComplete(
-      Array.isArray(data.matches) ? data.matches : [],
-      typeof data.totalIndexed === 'number' ? data.totalIndexed : indexedPhotos,
-      {
-        scannedFaces:
-          typeof data.scannedFaces === 'number' ? data.scannedFaces : embeddings.length,
-        matchMode: data.matchMode === 'all' ? 'all' : usedMatchMode,
-      }
-    );
-  }
-
-  async function scanUploadedFile(file) {
-    if (!file || !modelsReady || scanning) {
-      return;
-    }
-
-    setScanning(true);
-    setScanStep(1);
-    setScanError('');
-
-    try {
-      let canvas = canvasRef.current;
-      if (!canvas) {
-        canvas = document.createElement('canvas');
-        canvasRef.current = canvas;
-      }
-
-      await drawImageFileToCanvas(file, canvas);
-
-      const rawFaces = await detectFacesWithDescriptors(canvas, {
-        minConfidence: MIN_UPLOAD_CONFIDENCE,
-        maxResults: MAX_SCAN_FACES,
-      });
-
-      setScanStep(2);
-
-      const validFaces = (Array.isArray(rawFaces) ? rawFaces : [])
-        .filter((det) => det?.detection?.box && det?.descriptor?.length === FACE_EMBEDDING_DIM)
-        .sort(
-          (a, b) =>
-            b.detection.box.width * b.detection.box.height -
-            a.detection.box.width * a.detection.box.height
-        );
-
-      const embeddings = validFaces
-        .slice(0, MAX_SCAN_FACES)
-        .map((det) => averageNormalizedEmbeddings([det.descriptor]))
-        .filter((vec) => vec.length === FACE_EMBEDDING_DIM);
-
-      if (embeddings.length === 0) {
-        setScanError(
-          'No clear face detected in this photo. Try a front-facing selfie or clearer lighting.'
-        );
-        setScanning(false);
-        setScanStep(0);
-        return;
-      }
-
-      await submitEmbeddingsMatch(embeddings, matchMode);
-    } catch (err) {
-      console.error('[FaceScanner] Uploaded photo scan failed:', err);
-      setScanError('Could not scan this photo. Please try a clearer image.');
-      setScanning(false);
-      setScanStep(0);
-    }
-  }
-
-  async function handleLiveCameraScan() {
+  async function handleScan() {
     if (!modelsReady || !cameraReady || scanning) {
       return;
     }
@@ -342,7 +190,6 @@ export default function FaceScanner({ indexedPhotos, onMatchComplete }) {
     }
 
     setScanning(true);
-    setScanStep(1);
     setScanError('');
 
     try {
@@ -436,8 +283,6 @@ export default function FaceScanner({ indexedPhotos, onMatchComplete }) {
         }
       }
 
-      setScanStep(2);
-
       // Keep only stable tracks seen across >=2 frames (or fall back to the single largest face)
       const stableTracks = tracks.filter((t) => t.vectors.length >= 2);
       const selectedTracks =
@@ -454,299 +299,303 @@ export default function FaceScanner({ indexedPhotos, onMatchComplete }) {
       if (embeddings.length === 0) {
         setScanError('No face detected. Face the light and center your face(s) in the frame.');
         setScanning(false);
-        setScanStep(0);
         return;
       }
 
-      await submitEmbeddingsMatch(embeddings, matchMode);
+      const response = await fetch('/api/match', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'match',
+          embeddings,
+          matchMode,
+        }),
+      });
+
+      const data = await response.json().catch(() => ({}));
+
+      if (!response.ok) {
+        setScanError(data.error || 'Matching request failed. Please try again.');
+        setScanning(false);
+        return;
+      }
+
+      stopCameraTracks();
+      onMatchComplete(
+        Array.isArray(data.matches) ? data.matches : [],
+        typeof data.totalIndexed === 'number' ? data.totalIndexed : indexedPhotos,
+        {
+          scannedFaces:
+            typeof data.scannedFaces === 'number' ? data.scannedFaces : embeddings.length,
+          matchMode: data.matchMode === 'all' ? 'all' : matchMode,
+        }
+      );
     } catch (err) {
       console.error('[FaceScanner] Scan failed:', err);
       setScanError('Scan failed. Keep still in clear lighting and try again.');
       setScanning(false);
-      setScanStep(0);
     }
   }
 
-  function handleIncomingFile(file) {
-    if (!file) return;
-    if (!file.type.startsWith('image/')) {
-      setScanError('Please upload an image file (JPG, PNG, WebP, or HEIC).');
-      return;
-    }
-
-    if (previewUrlRef.current) {
-      URL.revokeObjectURL(previewUrlRef.current);
-    }
-
-    const nextUrl = URL.createObjectURL(file);
-    previewUrlRef.current = nextUrl;
-    uploadedFileRef.current = file;
-    setUploadedPreviewUrl(nextUrl);
-    setScanError('');
-
-    if (modelsReady) {
-      scanUploadedFile(file);
-    }
-  }
-
-  function handleFileInputChange(e) {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (file) {
-      handleIncomingFile(file);
-    }
-  }
-
-  function handleDragOver(e) {
-    e.preventDefault();
-    e.stopPropagation();
-    if (!isDraggingOver) setIsDraggingOver(true);
-  }
-
-  function handleDragLeave(e) {
-    e.preventDefault();
-    e.stopPropagation();
-    if (e.currentTarget === e.target || !e.currentTarget.contains(e.relatedTarget)) {
-      setIsDraggingOver(false);
-    }
-  }
-
-  function handleDrop(e) {
-    e.preventDefault();
-    e.stopPropagation();
-    setIsDraggingOver(false);
-    const file = e.dataTransfer?.files?.[0];
-    if (file) {
-      handleIncomingFile(file);
-    }
-  }
-
-  function handlePrimaryAction() {
-    if (uploadedFileRef.current) {
-      scanUploadedFile(uploadedFileRef.current);
-    } else {
-      handleLiveCameraScan();
-    }
-  }
-
-  const isUploadMode = Boolean(uploadedPreviewUrl);
-  const isReadyToScan = isUploadMode
-    ? modelsReady && !scanning
-    : modelsReady && cameraReady && !cameraError && !scanning;
-  const activeStepLabel = SCAN_STEP_LABELS[scanStep] || SCAN_STEP_LABELS[1];
+  const isReadyToScan = modelsReady && cameraReady && !cameraError && !scanning;
+  const statusLabel = cameraError
+    ? 'CAMERA BLOCKED'
+    : !modelsReady
+      ? modelStage
+      : !cameraReady
+        ? 'STARTING CAMERA'
+        : scanning
+          ? 'ANALYZING FACE'
+          : 'CAMERA READY';
 
   return (
-    <div className="relative min-h-dvh w-full overflow-x-hidden bg-[#09090B] text-zinc-100 flex flex-col">
-      {/* Subtle dot-grid texture + quiet ambient top glow */}
-      <div className="pointer-events-none fixed inset-0 bg-dot-grid" aria-hidden="true" />
-      <div
-        className="pointer-events-none fixed -top-44 left-1/2 -translate-x-1/2 w-[680px] h-[380px] rounded-full blur-[120px] opacity-15"
-        style={{
-          background:
-            'radial-gradient(circle at 45% 45%, #6366F1 0%, #A855F7 50%, #22D3EE 90%, transparent 100%)',
-        }}
-        aria-hidden="true"
-      />
+    <div className="min-h-dvh w-full bg-gradient-to-b from-[#FFE6EC] via-[#FFF7F8] to-[#FFFBFB] text-[#2A0D13] flex flex-col px-3.5 pt-[max(0.875rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))] sm:px-6 sm:py-5">
+      <header className="max-w-lg w-full mx-auto text-center space-y-1 sm:space-y-2 pb-2.5 sm:pb-4">
+        <div className="inline-flex items-center gap-1.5 px-3 py-0.5 sm:py-1 rounded-full bg-white border border-[#F3D1D8] shadow-xs">
+          <HeartSvg className="w-3 h-3 text-[#C81E3A]" />
+          <span className="text-[10px] sm:text-[11px] font-semibold uppercase tracking-[0.18em] text-[#C81E3A]">
+            Wedding Photo Finder
+          </span>
+          <HeartSvg className="w-3 h-3 text-[#C81E3A]" />
+        </div>
 
-      <main className="relative z-10 w-full max-w-md mx-auto px-4 py-8 sm:py-12 flex-1 flex flex-col items-center justify-center">
-        {/* Minimal Header */}
-        <header className="text-center mb-6">
-          <h1 className="text-2xl sm:text-4xl font-bold tracking-tight bg-gradient-to-b from-white to-zinc-400 bg-clip-text text-transparent">
-            Megha &amp; Shailendra
-          </h1>
-          <p className="mt-2 text-sm text-zinc-400">
-            Take a selfie or upload a photo to find your photos.
-          </p>
-        </header>
+        <h1 className="font-display text-xl sm:text-3xl font-bold tracking-tight text-[#2A0D13]">
+          Megha
+          <HeartSvg className="w-4 h-4 sm:w-6 sm:h-6 text-[#C81E3A] inline-block mx-1.5 sm:mx-2 -mt-1 animate-heart-pulse" />
+          Shailendra
+        </h1>
 
-        {/* Minimal Dark Glass Scanner Card */}
-        <section
-          onDragOver={handleDragOver}
-          onDragLeave={handleDragLeave}
-          onDrop={handleDrop}
-          className={`w-full rounded-2xl bg-white/[0.03] backdrop-blur-xl border p-3 sm:p-4 transition-colors ${
-            isDraggingOver ? 'border-indigo-400/60 bg-indigo-500/[0.05]' : 'border-white/10'
-          }`}
-          aria-label="Face scanner and selfie upload"
-        >
-          {/* Preview Frame */}
-          <div className="relative aspect-[3/4] sm:aspect-[4/3] w-full overflow-hidden rounded-xl bg-black border border-white/10">
-            {isUploadMode ? (
-              <img
-                src={uploadedPreviewUrl}
-                alt="Uploaded selfie preview"
-                className="h-full w-full object-contain bg-black"
-              />
-            ) : (
-              <>
-                <video
-                  ref={videoRef}
-                  autoPlay
-                  playsInline
-                  muted
-                  onLoadedData={handleVideoReady}
-                  onCanPlay={handleVideoReady}
-                  className={`h-full w-full object-cover ${
-                    facingMode === 'user' ? '-scale-x-100' : ''
-                  }`}
-                />
+        <div className="flex flex-wrap items-center justify-center gap-2 text-xs text-[#784B54]">
+          <span>Scan your face to find your photos</span>
+          <span className="text-[#E5B8C2]" aria-hidden="true">
+            •
+          </span>
+          <span className="font-semibold text-[#C81E3A]">
+            {indexedPhotos} {indexedPhotos === 1 ? 'Photo' : 'Photos'}
+          </span>
+        </div>
+      </header>
 
-                {!cameraError && !cameraReady && (
-                  <div className="absolute inset-0 skeleton-shimmer flex items-center justify-center">
-                    <Camera className="w-6 h-6 text-zinc-500" />
-                  </div>
-                )}
+      <main className="max-w-lg w-full mx-auto flex-1 flex flex-col justify-center">
+        <div className="relative bg-white border border-[#F3D1D8] rounded-3xl p-3.5 sm:p-6 shadow-[0_18px_45px_-20px_rgba(200,30,58,0.22)]">
+          {/* Top bar */}
+          <div className="flex items-center justify-between gap-2 mb-2.5 sm:mb-3.5">
+            <div className="flex items-center gap-1.5 text-[#C81E3A] min-w-0">
+              <HeartSvg className="w-3.5 h-3.5 shrink-0" />
+              <span className="text-[11px] sm:text-xs font-semibold uppercase tracking-widest text-[#784B54] truncate">
+                Live Face Scan
+              </span>
+            </div>
 
-                {cameraError && (
-                  <div className="absolute inset-0 flex flex-col items-center justify-center px-6 text-center bg-[#09090B]/95">
-                    <AlertTriangle className="h-6 w-6 text-zinc-400 mb-2.5" />
-                    <p className="text-xs text-zinc-300 max-w-xs leading-relaxed">
-                      {cameraError}
-                    </p>
-                    <button
-                      type="button"
-                      onClick={() => setCameraAttempt((n) => n + 1)}
-                      className="mt-4 inline-flex items-center gap-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.1] border border-white/10 px-3 py-1.5 text-xs font-medium text-zinc-200 transition cursor-pointer"
-                    >
-                      <RefreshCw className="w-3.5 h-3.5" />
-                      <span>Retry Camera</span>
-                    </button>
-                  </div>
-                )}
-              </>
-            )}
-
-            {/* Discreet top-right Flip / Use Camera pill */}
-            {!scanning && (
+            <div className="flex items-center gap-1.5 shrink-0">
               <button
                 type="button"
-                onClick={
-                  isUploadMode
-                    ? clearUploadedPhoto
-                    : () => setFacingMode((prev) => (prev === 'user' ? 'environment' : 'user'))
-                }
-                aria-label={isUploadMode ? 'Switch back to live camera' : 'Flip camera'}
-                className="absolute top-2.5 right-2.5 z-20 inline-flex items-center gap-1.5 rounded-full bg-black/55 hover:bg-black/75 backdrop-blur-md border border-white/15 px-2.5 py-1 text-[11px] font-medium text-zinc-200 transition cursor-pointer"
+                onClick={() => setFacingMode((m) => (m === 'user' ? 'environment' : 'user'))}
+                disabled={scanning}
+                aria-label="Switch front or back camera"
+                className="min-h-[36px] px-2.5 rounded-full bg-[#FFF3F5] hover:bg-[#FFE4E9] disabled:opacity-50 border border-[#F3D1D8] text-[#C81E3A] text-[11px] font-semibold flex items-center gap-1 cursor-pointer disabled:cursor-not-allowed"
               >
-                {isUploadMode ? (
-                  <>
-                    <Camera className="w-3.5 h-3.5" />
-                    <span>Use Camera</span>
-                  </>
-                ) : (
-                  <>
-                    <SwitchCamera className="w-3.5 h-3.5" />
-                    <span>Flip</span>
-                  </>
-                )}
+                <SwitchCamera className="w-3.5 h-3.5" />
+                <span>Flip</span>
               </button>
-            )}
 
-            {/* Drag-and-drop indicator */}
-            {isDraggingOver && (
-              <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-black/70 backdrop-blur-xs">
-                <p className="font-mono text-xs text-zinc-200">Drop photo to scan</p>
-              </div>
-            )}
-
-            {/* Clean Laser Scan Overlay */}
-            {scanning && (
-              <div className="pointer-events-none absolute inset-0 z-10">
-                <span className="absolute top-3 left-3 w-5 h-5 border-t-2 border-l-2 border-cyan-400/80 rounded-tl-md" />
-                <span className="absolute top-3 right-3 w-5 h-5 border-t-2 border-r-2 border-cyan-400/80 rounded-tr-md" />
-                <span className="absolute bottom-3 left-3 w-5 h-5 border-b-2 border-l-2 border-cyan-400/80 rounded-bl-md" />
-                <span className="absolute bottom-3 right-3 w-5 h-5 border-b-2 border-r-2 border-cyan-400/80 rounded-br-md" />
-
-                <div className="animate-laser-scan absolute inset-x-3 h-0.5 bg-gradient-to-r from-transparent via-cyan-300 to-transparent shadow-[0_0_14px_2px_rgba(34,211,238,0.75)]" />
-              </div>
-            )}
+              <span
+                className={`font-mono text-[10px] sm:text-[11px] font-semibold uppercase tracking-wider px-2.5 py-1 rounded-full border ${
+                  isReadyToScan
+                    ? 'border-[#C81E3A]/30 text-[#C81E3A] bg-[#FFF1F3]'
+                    : cameraError
+                      ? 'border-red-300 text-red-700 bg-red-50'
+                      : 'border-[#F3D1D8] text-[#784B54] bg-[#FFF8F9]'
+                }`}
+              >
+                {statusLabel}
+              </span>
+            </div>
           </div>
 
-          {/* Concise Monospace Status Line */}
-          {(scanning || !modelsReady) && (
-            <div className="mt-3 text-center" role="status" aria-live="polite">
-              <p className="font-mono text-xs text-zinc-400">
-                {scanning ? activeStepLabel : 'Loading AI model...'}
-              </p>
-            </div>
-          )}
+          {/* Heart garland divider above camera */}
+          <div className="flex items-center justify-center gap-2 mb-2.5 sm:mb-3" aria-hidden="true">
+            <span className="h-px flex-1 bg-gradient-to-r from-transparent to-[#F3D1D8]" />
+            <HeartSvg className="w-2.5 h-2.5 text-[#F43F5E]/60" />
+            <HeartSvg className="w-3.5 h-3.5 text-[#C81E3A]" />
+            <HeartSvg className="w-2.5 h-2.5 text-[#F43F5E]/60" />
+            <span className="h-px flex-1 bg-gradient-to-l from-transparent to-[#F3D1D8]" />
+          </div>
 
-          {/* Error Banner */}
+          {/* Camera wrapper with decorative outer hearts */}
+          <div className="relative mx-1.5 sm:mx-0">
+            {/* 4 outer corner heart medallions */}
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute -top-2.5 -left-2.5 z-20 w-7 h-7 rounded-full bg-white border border-[#F3D1D8] shadow-sm flex items-center justify-center text-[#C81E3A]"
+            >
+              <HeartSvg className="w-3.5 h-3.5" />
+            </div>
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute -top-2.5 -right-2.5 z-20 w-7 h-7 rounded-full bg-white border border-[#F3D1D8] shadow-sm flex items-center justify-center text-[#C81E3A]"
+            >
+              <HeartSvg className="w-3.5 h-3.5" />
+            </div>
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute -bottom-2.5 -left-2.5 z-20 w-7 h-7 rounded-full bg-white border border-[#F3D1D8] shadow-sm flex items-center justify-center text-[#C81E3A]"
+            >
+              <HeartSvg className="w-3.5 h-3.5" />
+            </div>
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute -bottom-2.5 -right-2.5 z-20 w-7 h-7 rounded-full bg-white border border-[#F3D1D8] shadow-sm flex items-center justify-center text-[#C81E3A]"
+            >
+              <HeartSvg className="w-3.5 h-3.5" />
+            </div>
+
+            {/* Side heart accents on larger viewports */}
+            <div
+              aria-hidden="true"
+              className="pointer-events-none hidden sm:flex absolute top-1/2 -left-3 -translate-y-1/2 z-20 w-6 h-6 rounded-full bg-[#FFF1F3] border border-[#F3D1D8] items-center justify-center text-[#E11D48]"
+            >
+              <HeartSvg className="w-3 h-3" />
+            </div>
+            <div
+              aria-hidden="true"
+              className="pointer-events-none hidden sm:flex absolute top-1/2 -right-3 -translate-y-1/2 z-20 w-6 h-6 rounded-full bg-[#FFF1F3] border border-[#F3D1D8] items-center justify-center text-[#E11D48]"
+            >
+              <HeartSvg className="w-3 h-3" />
+            </div>
+
+            {/* Camera viewport */}
+            <div className="relative w-full aspect-square max-h-[44dvh] sm:max-h-none mx-auto bg-[#FFF3F5] border-2 border-[#E11D48]/30 rounded-2xl overflow-hidden">
+              <video
+                ref={videoRef}
+                autoPlay
+                playsInline
+                muted
+                onLoadedMetadata={handleVideoReady}
+                onCanPlay={handleVideoReady}
+                style={{ transform: facingMode === 'user' ? 'scaleX(-1)' : 'none' }}
+                className={`w-full h-full object-cover transition-opacity duration-300 ${
+                  cameraReady && !cameraError ? 'opacity-100' : 'opacity-0'
+                }`}
+              />
+
+              {/* Clean 4 corner viewfinder brackets */}
+              {!cameraError && (
+                <div className="pointer-events-none absolute inset-0 flex items-center justify-center p-5 sm:p-7">
+                  <div className="relative w-full h-full">
+                    <div className="absolute top-0 left-0 w-7 h-7 border-t-2 border-l-2 border-white/90 rounded-tl-lg" />
+                    <div className="absolute top-0 right-0 w-7 h-7 border-t-2 border-r-2 border-white/90 rounded-tr-lg" />
+                    <div className="absolute bottom-0 left-0 w-7 h-7 border-b-2 border-l-2 border-white/90 rounded-bl-lg" />
+                    <div className="absolute bottom-0 right-0 w-7 h-7 border-b-2 border-r-2 border-white/90 rounded-br-lg" />
+                  </div>
+                </div>
+              )}
+
+              {/* Loading overlay while camera or models warm up */}
+              {!cameraError && (!cameraReady || !modelsReady) && (
+                <div className="absolute inset-0 bg-white/90 backdrop-blur-xs flex flex-col items-center justify-center p-6 text-center">
+                  <div className="w-12 h-12 rounded-full bg-[#FFF1F3] border border-[#F3D1D8] flex items-center justify-center mb-3 text-[#C81E3A]">
+                    <Camera className="w-6 h-6" />
+                  </div>
+                  <p className="font-mono text-xs font-semibold uppercase tracking-widest text-[#2A0D13]">
+                    {!modelsReady ? modelStage : 'CONNECTING CAMERA'}
+                  </p>
+                  <p className="text-xs text-[#784B54] mt-2 max-w-xs">
+                    First visit caches compact AI models locally in your browser.
+                  </p>
+                </div>
+              )}
+
+              {/* Camera permission / hardware error state */}
+              {cameraError && (
+                <div className="absolute inset-0 bg-[#FFF8F9] flex flex-col items-center justify-center p-6 text-center">
+                  <div className="w-12 h-12 rounded-full bg-[#FFE4E9] border border-[#F3D1D8] flex items-center justify-center mb-3 text-[#C81E3A]">
+                    <AlertTriangle className="w-6 h-6" />
+                  </div>
+                  <p className="text-sm font-semibold text-[#2A0D13] mb-2">Camera unavailable</p>
+                  <p className="text-xs text-[#784B54] leading-relaxed max-w-xs mb-5">
+                    {cameraError}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setCameraAttempt((n) => n + 1)}
+                    className="min-h-[44px] px-5 bg-[#C81E3A] hover:bg-[#A6162F] text-white font-semibold text-xs uppercase tracking-wider rounded-full flex items-center gap-2 cursor-pointer shadow-sm"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    <span>Retry Camera</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Bottom heart divider */}
+          <div className="flex items-center justify-center gap-2 mt-2.5 sm:mt-3.5" aria-hidden="true">
+            <span className="h-px flex-1 bg-gradient-to-r from-transparent to-[#F3D1D8]" />
+            <HeartSvg className="w-2.5 h-2.5 text-[#F43F5E]/50" />
+            <HeartSvg className="w-3 h-3 text-[#C81E3A]" />
+            <HeartSvg className="w-2.5 h-2.5 text-[#F43F5E]/50" />
+            <span className="h-px flex-1 bg-gradient-to-l from-transparent to-[#F3D1D8]" />
+          </div>
+
           {scanError && (
             <div
               role="alert"
-              className="mt-3 flex items-start gap-2 rounded-xl bg-rose-500/10 border border-rose-400/25 px-3 py-2 text-xs text-rose-200"
+              className="mt-3 bg-[#FFF1F3] border border-[#F43F5E]/40 text-[#9F1239] text-xs px-3.5 py-2.5 rounded-xl leading-relaxed"
             >
-              <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
-              <span>{scanError}</span>
+              {scanError}
             </div>
           )}
 
-          {/* Clean Primary + Secondary Actions */}
-          <div className="mt-3 flex flex-col sm:flex-row gap-2">
+          <div className="mt-3 sm:mt-4 space-y-2.5 sm:space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1.5 sm:gap-2">
+              <span className="text-[11px] sm:text-xs font-medium text-[#784B54]">
+                Multi-face mode
+              </span>
+              <div className="grid grid-cols-2 w-full sm:w-auto sm:inline-flex rounded-full border border-[#F3D1D8] bg-[#FFF3F5] p-0.5">
+                <button
+                  type="button"
+                  onClick={() => setMatchMode('any')}
+                  aria-pressed={matchMode === 'any'}
+                  className={`min-h-[40px] sm:min-h-[34px] px-3 rounded-full text-xs font-medium transition-colors cursor-pointer ${
+                    matchMode === 'any'
+                      ? 'bg-[#C81E3A] text-white shadow-xs'
+                      : 'text-[#784B54] hover:text-[#2A0D13]'
+                  }`}
+                >
+                  Anyone in frame
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMatchMode('all')}
+                  aria-pressed={matchMode === 'all'}
+                  className={`min-h-[40px] sm:min-h-[34px] px-3 rounded-full text-xs font-medium transition-colors cursor-pointer ${
+                    matchMode === 'all'
+                      ? 'bg-[#C81E3A] text-white shadow-xs'
+                      : 'text-[#784B54] hover:text-[#2A0D13]'
+                  }`}
+                >
+                  Together only
+                </button>
+              </div>
+            </div>
+
             <button
               type="button"
-              onClick={handlePrimaryAction}
+              onClick={handleScan}
               disabled={!isReadyToScan}
-              className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl bg-white hover:bg-zinc-200 text-zinc-950 px-4 py-3 text-sm font-semibold transition disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+              className="w-full min-h-[50px] bg-gradient-to-r from-[#C81E3A] to-[#E11D48] hover:from-[#A6162F] hover:to-[#BE123C] disabled:from-[#F3D1D8] disabled:to-[#F3D1D8] disabled:text-[#9F737C] text-white font-semibold text-sm tracking-wide rounded-xl shadow-[0_10px_24px_-10px_rgba(200,30,58,0.65)] disabled:shadow-none transition-all flex items-center justify-center gap-2 cursor-pointer disabled:cursor-not-allowed"
             >
               <ScanFace className="w-4 h-4" />
-              <span>{isUploadMode ? 'Scan Photo' : 'Find My Photos'}</span>
+              <span>{scanning ? 'Scanning & Matching...' : 'Scan Face(s)'}</span>
             </button>
 
-            <input
-              ref={uploadInputRef}
-              type="file"
-              accept="image/*"
-              onChange={handleFileInputChange}
-              className="hidden"
-            />
-            <button
-              type="button"
-              onClick={() => uploadInputRef.current?.click()}
-              disabled={!modelsReady || scanning}
-              className="inline-flex items-center justify-center gap-2 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 px-4 py-3 text-sm font-medium text-zinc-200 transition disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
-            >
-              <Upload className="w-4 h-4" />
-              <span>Upload Photo</span>
-            </button>
+            <p className="text-[11px] text-[#784B54] text-center leading-relaxed">
+              Scan 1 or multiple faces at once in clear lighting. Only numeric facial vectors leave
+              this device.
+            </p>
           </div>
-
-          {/* Quiet Inline Multi-Face Mode Switch */}
-          <div className="mt-3 flex items-center justify-center gap-1.5 text-xs">
-            <span className="text-zinc-500 mr-1">Match:</span>
-            <button
-              type="button"
-              onClick={() => setMatchMode('any')}
-              disabled={scanning}
-              className={`rounded-full px-2.5 py-1 transition cursor-pointer ${
-                matchMode === 'any'
-                  ? 'bg-white/10 text-zinc-100 font-medium'
-                  : 'text-zinc-500 hover:text-zinc-300'
-              }`}
-            >
-              Anyone
-            </button>
-            <button
-              type="button"
-              onClick={() => setMatchMode('all')}
-              disabled={scanning}
-              className={`rounded-full px-2.5 py-1 transition cursor-pointer ${
-                matchMode === 'all'
-                  ? 'bg-white/10 text-zinc-100 font-medium'
-                  : 'text-zinc-500 hover:text-zinc-300'
-              }`}
-            >
-              Together
-            </button>
-          </div>
-        </section>
-
-        <footer className="mt-5 text-center">
-          <p className="font-mono text-[11px] text-zinc-500">
-            On-device matching &bull; Photos are never saved
-          </p>
-        </footer>
+        </div>
       </main>
     </div>
   );
