@@ -172,6 +172,13 @@ export default function PhotoGallery({
   const activeIframesRef = useRef([]);
   const cleanupTimersRef = useRef([]);
 
+  // Guarantee scrolling is unlocked and starts at top when results open
+  useEffect(() => {
+    document.body.style.overflow = '';
+    document.documentElement.style.overflow = '';
+    window.scrollTo(0, 0);
+  }, []);
+
   useEffect(() => {
     const iframesRef = activeIframesRef;
     const timersRef = cleanupTimersRef;

@@ -168,10 +168,16 @@ export default function Lightbox({ matches, currentIndex, onClose, onNavigate })
     }
   }, [matches, currentIndex]);
 
+  // Lock page scrolling only while Lightbox is mounted
   useEffect(() => {
-    const previousOverflow = document.body.style.overflow;
+    const prevBodyOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prevBodyOverflow === 'hidden' ? '' : prevBodyOverflow;
+    };
+  }, []);
 
+  useEffect(() => {
     function handleKeyDown(e) {
       if (e.key === 'Escape') {
         onClose();
@@ -184,7 +190,6 @@ export default function Lightbox({ matches, currentIndex, onClose, onNavigate })
 
     window.addEventListener('keydown', handleKeyDown);
     return () => {
-      document.body.style.overflow = previousOverflow;
       window.removeEventListener('keydown', handleKeyDown);
     };
   }, [currentIndex, hasNext, hasPrev, onClose, onNavigate]);

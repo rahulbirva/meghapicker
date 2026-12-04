@@ -5,12 +5,9 @@
     color-scheme: light;
   }
 
-  html,
-  body {
+  html {
     background-color: #fffbfb;
     color: #2a0d13;
-    overflow-x: hidden;
-    overscroll-behavior-y: none;
     -webkit-tap-highlight-color: transparent;
     font-family:
       'Plus Jakarta Sans',
@@ -23,6 +20,12 @@
       "Helvetica Neue",
       Arial,
       sans-serif;
+  }
+
+  body {
+    background-color: #fffbfb;
+    color: #2a0d13;
+    overflow-x: clip;
   }
 
   button,
