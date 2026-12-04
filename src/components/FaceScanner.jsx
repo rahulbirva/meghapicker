@@ -2,14 +2,10 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Camera,
-  Check,
   RefreshCw,
   ScanFace,
-  Sparkles,
   SwitchCamera,
   Upload,
-  Users,
-  X,
 } from 'lucide-react';
 import { cosineSimilarity } from '../../lib/matcher.js';
 import {
@@ -30,11 +26,11 @@ const SAME_TRACK_COSINE = 0.94;
 const MAX_TRACK_CENTER_SHIFT = 0.22;
 const MAX_UPLOAD_EDGE_PX = 1200;
 
-const SCAN_STEPS = [
-  { id: 1, label: 'Detecting face...' },
-  { id: 2, label: 'Extracting facial embeddings...' },
-  { id: 3, label: 'Matching gallery...' },
-];
+const SCAN_STEP_LABELS = {
+  1: 'Detecting face...',
+  2: 'Extracting facial embeddings...',
+  3: 'Matching gallery...',
+};
 
 async function drawImageFileToCanvas(file, canvas) {
   let width = 0;
@@ -93,7 +89,6 @@ export default function FaceScanner({ indexedPhotos, onMatchComplete }) {
   const uploadedFileRef = useRef(null);
   const previewUrlRef = useRef('');
 
-  const [modelStage, setModelStage] = useState('LOADING MODELS');
   const [modelsReady, setModelsReady] = useState(false);
   const [cameraReady, setCameraReady] = useState(false);
   const [cameraError, setCameraError] = useState('');
@@ -149,17 +144,12 @@ export default function FaceScanner({ indexedPhotos, onMatchComplete }) {
 
     async function initEngine() {
       try {
-        await loadFaceEngine((stage) => {
-          if (active) setModelStage(stage);
-        });
+        await loadFaceEngine();
         if (!active) return;
-
         setModelsReady(true);
-        setModelStage('MODELS READY');
       } catch (err) {
         if (!active) return;
         console.error('[FaceScanner] Model initialization failed:', err);
-        setModelStage('MODEL ERROR');
         setScanError(
           'Could not load face recognition models. Check your internet connection and reload.'
         );
@@ -192,7 +182,7 @@ export default function FaceScanner({ indexedPhotos, onMatchComplete }) {
         typeof navigator.mediaDevices.getUserMedia !== 'function'
       ) {
         setCameraError(
-          'Live camera is unavailable here. Upload a selfie instead or open over HTTPS.'
+          'Camera is unavailable here. Upload a photo instead or open over HTTPS.'
         );
         return;
       }
@@ -225,19 +215,13 @@ export default function FaceScanner({ indexedPhotos, onMatchComplete }) {
         if (!active) return;
         const name = err?.name || '';
         if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
-          setCameraError(
-            'Camera permission was denied. Allow access and tap Retry Camera, or upload a photo below.'
-          );
+          setCameraError('Camera permission denied. Allow access or upload a photo.');
         } else if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
-          setCameraError('No camera detected on this device. Upload a photo to scan.');
+          setCameraError('No camera detected. Upload a photo to scan.');
         } else if (name === 'NotReadableError' || name === 'TrackStartError') {
-          setCameraError(
-            'Camera is busy in another app. Close it and tap Retry Camera, or upload a photo.'
-          );
+          setCameraError('Camera is busy in another app. Retry or upload a photo.');
         } else {
-          setCameraError(
-            'Unable to access camera. Check permissions or upload a photo directly.'
-          );
+          setCameraError('Unable to access camera. You can upload a photo directly.');
         }
       }
     }
@@ -549,126 +533,49 @@ export default function FaceScanner({ indexedPhotos, onMatchComplete }) {
   const isReadyToScan = isUploadMode
     ? modelsReady && !scanning
     : modelsReady && cameraReady && !cameraError && !scanning;
-
-  const activeStepObj = SCAN_STEPS.find((s) => s.id === scanStep) || SCAN_STEPS[0];
-
-  const statusPillText = scanning
-    ? activeStepObj.label
-    : !modelsReady
-      ? modelStage
-      : isUploadMode
-        ? 'PHOTO LOADED • READY TO SCAN'
-        : cameraError
-          ? 'CAMERA UNAVAILABLE'
-          : !cameraReady
-            ? 'STARTING CAMERA'
-            : 'ON-DEVICE VISION READY';
-
-  const pillDotClass = scanning
-    ? 'bg-cyan-400 animate-ping'
-    : !modelsReady || (!isUploadMode && !cameraReady && !cameraError)
-      ? 'bg-indigo-400 animate-pulse'
-      : cameraError && !isUploadMode
-        ? 'bg-amber-400'
-        : 'bg-emerald-400';
+  const activeStepLabel = SCAN_STEP_LABELS[scanStep] || SCAN_STEP_LABELS[1];
 
   return (
-    <div className="relative min-h-dvh w-full overflow-x-hidden bg-[#09090B] text-zinc-100 flex flex-col justify-between">
-      {/* Dot-grid background texture + hero ambient radial glow */}
-      <div className="pointer-events-none fixed inset-0 bg-dot-grid opacity-80" aria-hidden="true" />
+    <div className="relative min-h-dvh w-full overflow-x-hidden bg-[#09090B] text-zinc-100 flex flex-col">
+      {/* Subtle dot-grid texture + quiet ambient top glow */}
+      <div className="pointer-events-none fixed inset-0 bg-dot-grid" aria-hidden="true" />
       <div
-        className="pointer-events-none fixed -top-40 left-1/2 -translate-x-1/2 w-[860px] h-[520px] rounded-full blur-[130px] opacity-35"
+        className="pointer-events-none fixed -top-44 left-1/2 -translate-x-1/2 w-[680px] h-[380px] rounded-full blur-[120px] opacity-15"
         style={{
           background:
-            'radial-gradient(circle at 35% 40%, #6366F1 0%, #A855F7 42%, #22D3EE 80%, transparent 100%)',
+            'radial-gradient(circle at 45% 45%, #6366F1 0%, #A855F7 50%, #22D3EE 90%, transparent 100%)',
         }}
         aria-hidden="true"
       />
 
-      <main className="relative z-10 w-full max-w-xl mx-auto px-4 pt-6 pb-8 sm:px-6 sm:pt-10 sm:pb-12 flex-1 flex flex-col items-center justify-center">
-        {/* Top Glowing Status Pill */}
-        <div className="mb-5 inline-flex items-center gap-2.5 rounded-full bg-white/[0.04] backdrop-blur-xl border border-white/10 px-3.5 py-1.5 shadow-[0_0_24px_-6px_rgba(99,102,241,0.45)]">
-          <span className="relative flex h-2 w-2" aria-hidden="true">
-            <span className="absolute inline-flex h-full w-full rounded-full bg-cyan-400 opacity-75 animate-ping" />
-            <span className="relative inline-flex rounded-full h-2 w-2 bg-cyan-400" />
-          </span>
-          <span className="font-mono text-[11px] font-medium tracking-wider uppercase text-zinc-200">
-            AI Face Recognition &bull; On-Device
-          </span>
-        </div>
-
-        {/* Hero Headline */}
-        <header className="text-center mb-6 sm:mb-7 max-w-lg">
-          <h1 className="text-3xl sm:text-5xl font-bold tracking-tight bg-gradient-to-b from-white via-zinc-100 to-zinc-400 bg-clip-text text-transparent">
+      <main className="relative z-10 w-full max-w-md mx-auto px-4 py-8 sm:py-12 flex-1 flex flex-col items-center justify-center">
+        {/* Minimal Header */}
+        <header className="text-center mb-6">
+          <h1 className="text-2xl sm:text-4xl font-bold tracking-tight bg-gradient-to-b from-white to-zinc-400 bg-clip-text text-transparent">
             Megha &amp; Shailendra
           </h1>
-          <p className="mt-2.5 text-sm sm:text-base text-zinc-400 leading-relaxed">
-            Take a quick selfie or drop a photo to surface every moment of you from the wedding archive.
+          <p className="mt-2 text-sm text-zinc-400">
+            Take a selfie or upload a photo to find your photos.
           </p>
-          {typeof indexedPhotos === 'number' && indexedPhotos > 0 && (
-            <p className="mt-2.5 inline-flex items-center gap-1.5 font-mono text-[11px] text-zinc-400">
-              <Sparkles className="w-3.5 h-3.5 text-indigo-400" />
-              <span>{indexedPhotos.toLocaleString()} indexed photos</span>
-              <span className="text-zinc-600">&bull;</span>
-              <span>Up to 5 faces per scan</span>
-            </p>
-          )}
         </header>
 
-        {/* Centered Spotlight Glass Card */}
+        {/* Minimal Dark Glass Scanner Card */}
         <section
           onDragOver={handleDragOver}
           onDragLeave={handleDragLeave}
           onDrop={handleDrop}
-          className={`spotlight-card w-full rounded-3xl bg-white/[0.03] backdrop-blur-xl border border-white/10 p-3.5 sm:p-5 shadow-[0_24px_80px_-20px_rgba(0,0,0,0.85)] transition-all duration-300 ${
-            isDraggingOver
-              ? 'spotlight-card-active bg-indigo-500/[0.06] scale-[1.01]'
-              : 'hover:bg-white/[0.04]'
+          className={`w-full rounded-2xl bg-white/[0.03] backdrop-blur-xl border p-3 sm:p-4 transition-colors ${
+            isDraggingOver ? 'border-indigo-400/60 bg-indigo-500/[0.05]' : 'border-white/10'
           }`}
           aria-label="Face scanner and selfie upload"
         >
-          {/* Card Top Bar: Mode status + Camera flip / Upload switch */}
-          <div className="mb-3 flex items-center justify-between gap-2">
-            <div className="inline-flex items-center gap-2 rounded-full bg-black/40 border border-white/10 px-3 py-1">
-              <span className={`w-1.5 h-1.5 rounded-full ${pillDotClass}`} />
-              <span className="font-mono text-[10px] sm:text-[11px] tracking-wide uppercase text-zinc-300 truncate max-w-[200px] sm:max-w-none">
-                {statusPillText}
-              </span>
-            </div>
-
-            {isUploadMode ? (
-              <button
-                type="button"
-                onClick={clearUploadedPhoto}
-                disabled={scanning}
-                className="inline-flex items-center gap-1.5 rounded-full bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 px-3 py-1 text-[11px] font-medium text-zinc-200 transition disabled:opacity-40 cursor-pointer"
-              >
-                <Camera className="w-3.5 h-3.5 text-cyan-400" />
-                <span>Use Camera</span>
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => {
-                  setFacingMode((prev) => (prev === 'user' ? 'environment' : 'user'));
-                }}
-                disabled={scanning}
-                className="inline-flex items-center gap-1.5 rounded-full bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 px-3 py-1 text-[11px] font-medium text-zinc-200 transition disabled:opacity-40 cursor-pointer"
-                aria-label="Switch front or back camera"
-              >
-                <SwitchCamera className="w-3.5 h-3.5 text-indigo-400" />
-                <span>Flip</span>
-              </button>
-            )}
-          </div>
-
-          {/* Preview Frame (Camera Feed or Uploaded Selfie Preview) */}
-          <div className="relative aspect-[3/4] sm:aspect-[4/3] w-full overflow-hidden rounded-2xl bg-[#050507] border border-white/10">
+          {/* Preview Frame */}
+          <div className="relative aspect-[3/4] sm:aspect-[4/3] w-full overflow-hidden rounded-xl bg-black border border-white/10">
             {isUploadMode ? (
               <img
                 src={uploadedPreviewUrl}
                 alt="Uploaded selfie preview"
-                className="h-full w-full object-contain bg-black/60"
+                className="h-full w-full object-contain bg-black"
               />
             ) : (
               <>
@@ -685,167 +592,82 @@ export default function FaceScanner({ indexedPhotos, onMatchComplete }) {
                 />
 
                 {!cameraError && !cameraReady && (
-                  <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-[#09090B]/90 backdrop-blur-sm">
-                    <div className="h-12 w-12 rounded-2xl skeleton-shimmer border border-white/10 flex items-center justify-center">
-                      <Camera className="w-5 h-5 text-indigo-400" />
-                    </div>
-                    <p className="font-mono text-xs text-zinc-400">
-                      Initializing camera optics...
-                    </p>
+                  <div className="absolute inset-0 skeleton-shimmer flex items-center justify-center">
+                    <Camera className="w-6 h-6 text-zinc-500" />
                   </div>
                 )}
 
                 {cameraError && (
-                  <div className="absolute inset-0 flex flex-col items-center justify-center px-6 text-center bg-[#09090B]/95 backdrop-blur-md">
-                    <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-white/[0.04] border border-white/10 text-amber-400">
-                      <AlertTriangle className="h-6 w-6" />
-                    </div>
-                    <p className="text-sm font-semibold text-zinc-100">Camera unavailable</p>
-                    <p className="mt-1.5 text-xs text-zinc-400 max-w-xs leading-relaxed">
+                  <div className="absolute inset-0 flex flex-col items-center justify-center px-6 text-center bg-[#09090B]/95">
+                    <AlertTriangle className="h-6 w-6 text-zinc-400 mb-2.5" />
+                    <p className="text-xs text-zinc-300 max-w-xs leading-relaxed">
                       {cameraError}
                     </p>
-                    <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setCameraAttempt((n) => n + 1)}
-                        className="inline-flex items-center gap-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.1] border border-white/10 px-3.5 py-2 text-xs font-medium text-zinc-100 transition cursor-pointer"
-                      >
-                        <RefreshCw className="w-3.5 h-3.5" />
-                        <span>Retry Camera</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => uploadInputRef.current?.click()}
-                        className="inline-flex items-center gap-2 rounded-xl bg-indigo-500/20 hover:bg-indigo-500/30 border border-indigo-400/30 px-3.5 py-2 text-xs font-medium text-indigo-200 transition cursor-pointer"
-                      >
-                        <Upload className="w-3.5 h-3.5" />
-                        <span>Upload Photo</span>
-                      </button>
-                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setCameraAttempt((n) => n + 1)}
+                      className="mt-4 inline-flex items-center gap-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.1] border border-white/10 px-3 py-1.5 text-xs font-medium text-zinc-200 transition cursor-pointer"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      <span>Retry Camera</span>
+                    </button>
                   </div>
                 )}
               </>
             )}
 
-            {/* Drag-and-drop overlay */}
-            {isDraggingOver && (
-              <div className="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 bg-indigo-950/70 backdrop-blur-sm border-2 border-dashed border-cyan-400/80 rounded-2xl">
-                <Upload className="w-8 h-8 text-cyan-300 animate-bounce" />
-                <p className="font-mono text-xs uppercase tracking-wider text-cyan-200">
-                  Drop selfie to scan
-                </p>
-              </div>
-            )}
-
-            {/* Glowing Corner Brackets + Horizontal Laser Scan-Line while scanning */}
-            {scanning && (
-              <div className="pointer-events-none absolute inset-0 z-10 bg-indigo-950/20">
-                {/* Glowing Corner Brackets */}
-                <span className="absolute top-3 left-3 w-7 h-7 border-t-2 border-l-2 border-cyan-400 rounded-tl-lg shadow-[0_0_12px_rgba(34,211,238,0.85)]" />
-                <span className="absolute top-3 right-3 w-7 h-7 border-t-2 border-r-2 border-cyan-400 rounded-tr-lg shadow-[0_0_12px_rgba(34,211,238,0.85)]" />
-                <span className="absolute bottom-3 left-3 w-7 h-7 border-b-2 border-l-2 border-cyan-400 rounded-bl-lg shadow-[0_0_12px_rgba(34,211,238,0.85)]" />
-                <span className="absolute bottom-3 right-3 w-7 h-7 border-b-2 border-r-2 border-cyan-400 rounded-br-lg shadow-[0_0_12px_rgba(34,211,238,0.85)]" />
-
-                {/* Sweeping Glowing Horizontal Laser */}
-                <div className="animate-laser-scan absolute inset-x-3 h-0.5 bg-gradient-to-r from-transparent via-cyan-300 to-transparent shadow-[0_0_18px_4px_rgba(34,211,238,0.85)]">
-                  <div className="h-8 -mt-4 w-full bg-gradient-to-b from-cyan-400/20 via-indigo-500/10 to-transparent blur-sm" />
-                </div>
-              </div>
-            )}
-
-            {/* Subtle alignment guide when idle */}
-            {!scanning && (isUploadMode || (cameraReady && !cameraError)) && (
-              <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-                <div className="w-[62%] max-w-[230px] aspect-[3/4] rounded-[2rem] border border-white/15 shadow-[inset_0_0_32px_rgba(99,102,241,0.12)]" />
-              </div>
-            )}
-
-            {/* Remove uploaded preview badge */}
-            {isUploadMode && !scanning && (
+            {/* Discreet top-right Flip / Use Camera pill */}
+            {!scanning && (
               <button
                 type="button"
-                onClick={clearUploadedPhoto}
-                className="absolute top-3 right-3 z-20 inline-flex items-center justify-center h-8 w-8 rounded-full bg-black/60 hover:bg-black/80 backdrop-blur-md border border-white/15 text-zinc-200 transition cursor-pointer"
-                aria-label="Clear uploaded photo"
+                onClick={
+                  isUploadMode
+                    ? clearUploadedPhoto
+                    : () => setFacingMode((prev) => (prev === 'user' ? 'environment' : 'user'))
+                }
+                aria-label={isUploadMode ? 'Switch back to live camera' : 'Flip camera'}
+                className="absolute top-2.5 right-2.5 z-20 inline-flex items-center gap-1.5 rounded-full bg-black/55 hover:bg-black/75 backdrop-blur-md border border-white/15 px-2.5 py-1 text-[11px] font-medium text-zinc-200 transition cursor-pointer"
               >
-                <X className="w-4 h-4" />
+                {isUploadMode ? (
+                  <>
+                    <Camera className="w-3.5 h-3.5" />
+                    <span>Use Camera</span>
+                  </>
+                ) : (
+                  <>
+                    <SwitchCamera className="w-3.5 h-3.5" />
+                    <span>Flip</span>
+                  </>
+                )}
               </button>
+            )}
+
+            {/* Drag-and-drop indicator */}
+            {isDraggingOver && (
+              <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-black/70 backdrop-blur-xs">
+                <p className="font-mono text-xs text-zinc-200">Drop photo to scan</p>
+              </div>
+            )}
+
+            {/* Clean Laser Scan Overlay */}
+            {scanning && (
+              <div className="pointer-events-none absolute inset-0 z-10">
+                <span className="absolute top-3 left-3 w-5 h-5 border-t-2 border-l-2 border-cyan-400/80 rounded-tl-md" />
+                <span className="absolute top-3 right-3 w-5 h-5 border-t-2 border-r-2 border-cyan-400/80 rounded-tr-md" />
+                <span className="absolute bottom-3 left-3 w-5 h-5 border-b-2 border-l-2 border-cyan-400/80 rounded-bl-md" />
+                <span className="absolute bottom-3 right-3 w-5 h-5 border-b-2 border-r-2 border-cyan-400/80 rounded-br-md" />
+
+                <div className="animate-laser-scan absolute inset-x-3 h-0.5 bg-gradient-to-r from-transparent via-cyan-300 to-transparent shadow-[0_0_14px_2px_rgba(34,211,238,0.75)]" />
+              </div>
             )}
           </div>
 
-          {/* Stepped Monospace Status Indicator during AI Processing */}
-          {scanning ? (
-            <div
-              className="mt-3.5 rounded-2xl bg-black/50 border border-white/10 px-3.5 py-3 space-y-2"
-              role="status"
-              aria-live="polite"
-            >
-              {SCAN_STEPS.map((step) => {
-                const isDone = scanStep > step.id;
-                const isActive = scanStep === step.id;
-                return (
-                  <div
-                    key={step.id}
-                    className={`flex items-center justify-between font-mono text-xs transition-colors ${
-                      isActive
-                        ? 'text-cyan-300'
-                        : isDone
-                          ? 'text-emerald-400'
-                          : 'text-zinc-600'
-                    }`}
-                  >
-                    <div className="flex items-center gap-2.5">
-                      {isDone ? (
-                        <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                      ) : isActive ? (
-                        <span className="relative flex h-2 w-2 mx-0.5 shrink-0">
-                          <span className="absolute inline-flex h-full w-full rounded-full bg-cyan-400 opacity-75 animate-ping" />
-                          <span className="relative inline-flex rounded-full h-2 w-2 bg-cyan-400" />
-                        </span>
-                      ) : (
-                        <span className="w-2 h-2 mx-0.5 rounded-full bg-zinc-700 shrink-0" />
-                      )}
-                      <span>{step.label}</span>
-                    </div>
-                    <span className="text-[10px] uppercase tracking-wider opacity-75">
-                      {isDone ? 'OK' : isActive ? 'RUN' : 'WAIT'}
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
-          ) : (
-            /* Multi-face match mode selector */
-            <div className="mt-3.5 flex items-center justify-between gap-2 rounded-2xl bg-white/[0.03] border border-white/10 p-1.5">
-              <div className="flex items-center gap-1.5 pl-2 text-xs text-zinc-400">
-                <Users className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
-                <span className="hidden sm:inline">Multi-face mode</span>
-                <span className="sm:hidden">Faces</span>
-              </div>
-              <div className="flex items-center gap-1">
-                <button
-                  type="button"
-                  onClick={() => setMatchMode('any')}
-                  className={`rounded-xl px-2.5 py-1.5 text-[11px] font-medium transition cursor-pointer ${
-                    matchMode === 'any'
-                      ? 'bg-indigo-500/25 text-white border border-indigo-400/40 shadow-[0_0_16px_-4px_rgba(99,102,241,0.5)]'
-                      : 'text-zinc-400 hover:text-zinc-200 border border-transparent'
-                  }`}
-                >
-                  Anyone in frame
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setMatchMode('all')}
-                  className={`rounded-xl px-2.5 py-1.5 text-[11px] font-medium transition cursor-pointer ${
-                    matchMode === 'all'
-                      ? 'bg-indigo-500/25 text-white border border-indigo-400/40 shadow-[0_0_16px_-4px_rgba(99,102,241,0.5)]'
-                      : 'text-zinc-400 hover:text-zinc-200 border border-transparent'
-                  }`}
-                >
-                  Together only
-                </button>
-              </div>
+          {/* Concise Monospace Status Line */}
+          {(scanning || !modelsReady) && (
+            <div className="mt-3 text-center" role="status" aria-live="polite">
+              <p className="font-mono text-xs text-zinc-400">
+                {scanning ? activeStepLabel : 'Loading AI model...'}
+              </p>
             </div>
           )}
 
@@ -853,31 +675,23 @@ export default function FaceScanner({ indexedPhotos, onMatchComplete }) {
           {scanError && (
             <div
               role="alert"
-              className="mt-3 flex items-start gap-2.5 rounded-2xl bg-rose-500/10 border border-rose-400/30 px-3.5 py-2.5 text-xs text-rose-200"
+              className="mt-3 flex items-start gap-2 rounded-xl bg-rose-500/10 border border-rose-400/25 px-3 py-2 text-xs text-rose-200"
             >
               <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
               <span>{scanError}</span>
             </div>
           )}
 
-          {/* Primary Gradient CTA + Secondary Upload Glass Button */}
-          <div className="mt-3.5 flex flex-col sm:flex-row gap-2.5">
+          {/* Clean Primary + Secondary Actions */}
+          <div className="mt-3 flex flex-col sm:flex-row gap-2">
             <button
               type="button"
               onClick={handlePrimaryAction}
               disabled={!isReadyToScan}
-              className="relative flex-1 inline-flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-indigo-500 via-violet-500 to-cyan-500 px-5 py-3.5 text-sm font-semibold text-white shadow-[0_0_28px_-4px_rgba(99,102,241,0.65)] hover:shadow-[0_0_36px_-2px_rgba(34,211,238,0.65)] hover:brightness-110 active:scale-[0.99] transition-all disabled:opacity-45 disabled:shadow-none disabled:cursor-not-allowed cursor-pointer"
+              className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl bg-white hover:bg-zinc-200 text-zinc-950 px-4 py-3 text-sm font-semibold transition disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
             >
               <ScanFace className="w-4 h-4" />
-              <span>
-                {scanning
-                  ? activeStepObj.label
-                  : !modelsReady
-                    ? 'Preparing AI Engine...'
-                    : isUploadMode
-                      ? 'Scan This Photo'
-                      : 'Find My Photos'}
-              </span>
+              <span>{isUploadMode ? 'Scan Photo' : 'Find My Photos'}</span>
             </button>
 
             <input
@@ -891,18 +705,46 @@ export default function FaceScanner({ indexedPhotos, onMatchComplete }) {
               type="button"
               onClick={() => uploadInputRef.current?.click()}
               disabled={!modelsReady || scanning}
-              className="inline-flex items-center justify-center gap-2 rounded-2xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/10 px-4 py-3.5 text-sm font-medium text-zinc-200 transition disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
+              className="inline-flex items-center justify-center gap-2 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 px-4 py-3 text-sm font-medium text-zinc-200 transition disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
             >
-              <Upload className="w-4 h-4 text-cyan-400" />
-              <span>{isUploadMode ? 'Another Photo' : 'Upload Photo'}</span>
+              <Upload className="w-4 h-4" />
+              <span>Upload Photo</span>
+            </button>
+          </div>
+
+          {/* Quiet Inline Multi-Face Mode Switch */}
+          <div className="mt-3 flex items-center justify-center gap-1.5 text-xs">
+            <span className="text-zinc-500 mr-1">Match:</span>
+            <button
+              type="button"
+              onClick={() => setMatchMode('any')}
+              disabled={scanning}
+              className={`rounded-full px-2.5 py-1 transition cursor-pointer ${
+                matchMode === 'any'
+                  ? 'bg-white/10 text-zinc-100 font-medium'
+                  : 'text-zinc-500 hover:text-zinc-300'
+              }`}
+            >
+              Anyone
+            </button>
+            <button
+              type="button"
+              onClick={() => setMatchMode('all')}
+              disabled={scanning}
+              className={`rounded-full px-2.5 py-1 transition cursor-pointer ${
+                matchMode === 'all'
+                  ? 'bg-white/10 text-zinc-100 font-medium'
+                  : 'text-zinc-500 hover:text-zinc-300'
+              }`}
+            >
+              Together
             </button>
           </div>
         </section>
 
-        {/* Privacy note */}
         <footer className="mt-5 text-center">
           <p className="font-mono text-[11px] text-zinc-500">
-            Face vectors stay in memory for matching only &bull; never uploaded or saved
+            On-device matching &bull; Photos are never saved
           </p>
         </footer>
       </main>

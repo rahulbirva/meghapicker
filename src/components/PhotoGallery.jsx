@@ -2,13 +2,11 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   CheckSquare,
-  Clock,
   Download,
   ExternalLink,
   ImageOff,
   RefreshCw,
   ScanFace,
-  Sparkles,
   Square,
   X,
 } from 'lucide-react';
@@ -71,14 +69,13 @@ function PhotoCard({
 
   return (
     <article
-      className={`group relative rounded-2xl overflow-hidden bg-white/[0.03] backdrop-blur-md border transition-all duration-300 ${
+      className={`group relative rounded-xl overflow-hidden bg-white/[0.03] border transition-colors ${
         selectMode && isSelected
-          ? 'border-indigo-400 ring-2 ring-indigo-500/40 shadow-[0_0_26px_-6px_rgba(99,102,241,0.6)]'
-          : 'border-white/10 hover:border-white/25 hover:shadow-[0_14px_40px_-14px_rgba(99,102,241,0.35)]'
+          ? 'border-indigo-400 ring-2 ring-indigo-500/35'
+          : 'border-white/10 hover:border-white/25'
       }`}
     >
       <div className="aspect-[4/5] bg-[#0d0d12] relative overflow-hidden">
-        {/* Dark Shimmer Skeleton Loader */}
         {!loaded && !failed && (
           <div className="absolute inset-0 skeleton-shimmer" aria-hidden="true" />
         )}
@@ -90,7 +87,7 @@ function PhotoCard({
               selectMode ? 'cursor-pointer' : ''
             }`}
           >
-            <ImageOff className="w-6 h-6 text-zinc-500 mb-2" />
+            <ImageOff className="w-5 h-5 text-zinc-500 mb-2" />
             <p className="text-xs text-zinc-400 mb-3">Preview unavailable</p>
             {!selectMode && (
               <div className="flex flex-wrap items-center justify-center gap-2">
@@ -101,16 +98,16 @@ function PhotoCard({
                     setLoaded(false);
                     setRetrySeed((s) => s + 1);
                   }}
-                  className="min-h-[40px] px-3 bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 rounded-full text-xs font-medium text-zinc-200 flex items-center gap-1.5 cursor-pointer"
+                  className="min-h-[36px] px-3 bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 rounded-lg text-xs font-medium text-zinc-200 flex items-center gap-1.5 cursor-pointer"
                 >
-                  <RefreshCw className="w-3.5 h-3.5 text-cyan-400" />
+                  <RefreshCw className="w-3.5 h-3.5" />
                   <span>Retry</span>
                 </button>
                 <a
                   href={driveViewUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="min-h-[40px] px-3 bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 rounded-full text-xs font-medium text-indigo-300 flex items-center gap-1.5"
+                  className="min-h-[36px] px-3 bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 rounded-lg text-xs font-medium text-zinc-200 flex items-center gap-1.5"
                 >
                   <ExternalLink className="w-3.5 h-3.5" />
                   <span>Open</span>
@@ -138,38 +135,35 @@ function PhotoCard({
               loading="lazy"
               onLoad={() => setLoaded(true)}
               onError={() => setFailed(true)}
-              className={`w-full h-full object-cover transition-all duration-500 ${
+              className={`w-full h-full object-cover transition-all duration-300 ${
                 loaded ? 'opacity-100' : 'opacity-0'
-              } ${selectMode ? '' : 'group-hover:scale-[1.03]'}`}
+              } ${selectMode ? '' : 'group-hover:scale-[1.02]'}`}
             />
           </button>
         )}
 
-        {/* Frosted-glass AI confidence pill */}
+        {/* Minimal frosted confidence tag */}
         {confidencePct !== null && (
-          <div className="pointer-events-none absolute top-2.5 left-2.5 z-10 inline-flex items-center gap-1.5 rounded-full bg-black/55 backdrop-blur-md border border-white/15 px-2.5 py-1 shadow-sm">
-            <span className="w-1.5 h-1.5 rounded-full bg-cyan-400" aria-hidden="true" />
-            <span className="font-mono text-[10px] font-medium text-zinc-100 tracking-tight">
-              {confidencePct}% match
-            </span>
-          </div>
+          <span className="pointer-events-none absolute top-2 left-2 z-10 font-mono text-[10px] bg-black/55 backdrop-blur-md text-zinc-200 px-2 py-0.5 rounded-md">
+            {confidencePct}%
+          </span>
         )}
 
         {/* Selection checkbox in select mode */}
         {selectMode && (
           <span
             aria-hidden="true"
-            className={`pointer-events-none absolute top-2.5 right-2.5 z-10 w-7 h-7 rounded-full border flex items-center justify-center shadow-sm transition-colors ${
+            className={`pointer-events-none absolute top-2 right-2 z-10 w-6 h-6 rounded-full border flex items-center justify-center transition-colors ${
               isSelected
                 ? 'bg-indigo-500 border-indigo-300 text-white'
-                : 'bg-black/55 backdrop-blur-md border-white/25 text-transparent'
+                : 'bg-black/55 backdrop-blur-md border-white/30 text-transparent'
             }`}
           >
-            <Check className="w-4 h-4 stroke-[2.5]" />
+            <Check className="w-3.5 h-3.5 stroke-[2.5]" />
           </span>
         )}
 
-        {/* Quick download button (normal mode only) */}
+        {/* Discreet download button (normal mode only) */}
         {!selectMode && (
           <a
             href={downloadUrl}
@@ -177,7 +171,7 @@ function PhotoCard({
             rel="noopener noreferrer"
             aria-label={`Download original photo ${index + 1}`}
             onClick={(e) => e.stopPropagation()}
-            className="absolute bottom-2.5 right-2.5 z-10 min-h-[40px] min-w-[40px] bg-black/55 hover:bg-indigo-500 backdrop-blur-md text-zinc-100 hover:text-white border border-white/15 hover:border-indigo-400 rounded-full shadow-md flex items-center justify-center transition-colors"
+            className="absolute bottom-2 right-2 z-10 min-h-[38px] min-w-[38px] bg-black/55 hover:bg-black/80 backdrop-blur-md text-zinc-200 hover:text-white border border-white/15 rounded-full flex items-center justify-center transition-colors"
           >
             <Download className="w-4 h-4" />
           </a>
@@ -189,7 +183,6 @@ function PhotoCard({
 
 export default function PhotoGallery({
   matches,
-  totalIndexed,
   scannedFaces = 1,
   matchMode = 'any',
   onScanAgain,
@@ -315,41 +308,21 @@ export default function PhotoGallery({
 
   return (
     <div className="relative min-h-dvh w-full bg-[#09090B] text-zinc-100 flex flex-col">
-      {/* Dot-grid background + soft radial glow */}
-      <div className="pointer-events-none fixed inset-0 bg-dot-grid opacity-75" aria-hidden="true" />
-      <div
-        className="pointer-events-none fixed -top-48 left-1/2 -translate-x-1/2 w-[900px] h-[460px] rounded-full blur-[130px] opacity-25"
-        style={{
-          background:
-            'radial-gradient(circle at 40% 40%, #6366F1 0%, #A855F7 45%, #22D3EE 85%, transparent 100%)',
-        }}
-        aria-hidden="true"
-      />
+      <div className="pointer-events-none fixed inset-0 bg-dot-grid" aria-hidden="true" />
 
-      {/* Sticky dark glass header */}
-      <header className="sticky top-0 z-30 bg-[#09090B]/75 backdrop-blur-xl border-b border-white/10 px-3 pt-[max(0.625rem,env(safe-area-inset-top))] pb-2.5 sm:px-6 sm:py-3.5">
+      {/* Clean Sticky Header */}
+      <header className="sticky top-0 z-30 bg-[#09090B]/85 backdrop-blur-lg border-b border-white/10 px-3 pt-[max(0.625rem,env(safe-area-inset-top))] pb-2.5 sm:px-6 sm:py-3">
         <div className="max-w-6xl mx-auto flex items-center justify-between gap-2 sm:gap-3">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-9 h-9 rounded-xl bg-indigo-500/15 border border-indigo-400/30 flex items-center justify-center text-cyan-300 shrink-0 shadow-[0_0_20px_-6px_rgba(99,102,241,0.6)]">
-              <Sparkles className="w-4 h-4" aria-hidden="true" />
-            </div>
-            <div className="min-w-0">
-              <p className="text-sm sm:text-base font-bold tracking-tight bg-gradient-to-r from-white to-zinc-300 bg-clip-text text-transparent truncate">
-                Megha &amp; Shailendra
-              </p>
-              <h1 className="font-mono text-[11px] sm:text-xs text-zinc-400 truncate">
-                <span className="text-cyan-300 font-medium">
-                  {matches.length} {matches.length === 1 ? 'match' : 'matches'}
-                </span>
-                <span>
-                  {' '}
-                  &bull; {totalIndexed.toLocaleString()} indexed
-                  {scannedFaces > 1
-                    ? ` • ${scannedFaces} faces${matchMode === 'all' ? ' (together)' : ''}`
-                    : ''}
-                </span>
-              </h1>
-            </div>
+          <div className="min-w-0">
+            <p className="text-sm sm:text-base font-semibold tracking-tight text-zinc-100 truncate">
+              Megha &amp; Shailendra
+            </p>
+            <h1 className="font-mono text-[11px] text-zinc-400 truncate">
+              {matches.length} {matches.length === 1 ? 'photo' : 'photos'}
+              {scannedFaces > 1
+                ? ` • ${scannedFaces} faces${matchMode === 'all' ? ' (together)' : ''}`
+                : ''}
+            </h1>
           </div>
 
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
@@ -366,9 +339,9 @@ export default function PhotoGallery({
                     return next;
                   });
                 }}
-                className={`min-h-[40px] px-3 sm:px-3.5 rounded-xl text-xs font-medium flex items-center gap-1.5 transition border cursor-pointer ${
+                className={`min-h-[38px] px-3 rounded-lg text-xs font-medium flex items-center gap-1.5 transition border cursor-pointer ${
                   selectMode
-                    ? 'bg-indigo-500/20 border-indigo-400/40 text-indigo-200'
+                    ? 'bg-white/10 border-white/25 text-white'
                     : 'bg-white/[0.04] hover:bg-white/[0.08] border-white/10 text-zinc-200'
                 }`}
               >
@@ -379,7 +352,7 @@ export default function PhotoGallery({
                   </>
                 ) : (
                   <>
-                    <CheckSquare className="w-3.5 h-3.5 text-cyan-400" />
+                    <CheckSquare className="w-3.5 h-3.5" />
                     <span>Select</span>
                   </>
                 )}
@@ -389,9 +362,9 @@ export default function PhotoGallery({
             <button
               type="button"
               onClick={onScanAgain}
-              className="min-h-[40px] px-3 sm:px-4 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/10 text-xs font-medium text-zinc-100 flex items-center gap-1.5 transition cursor-pointer"
+              className="min-h-[38px] px-3 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] border border-white/10 text-xs font-medium text-zinc-100 flex items-center gap-1.5 transition cursor-pointer"
             >
-              <ScanFace className="w-3.5 h-3.5 text-indigo-400" />
+              <ScanFace className="w-3.5 h-3.5" />
               <span className="hidden xs:inline sm:inline">Scan Again</span>
             </button>
           </div>
@@ -405,18 +378,16 @@ export default function PhotoGallery({
         }`}
       >
         {sortedMatches.length === 0 ? (
-          <div className="max-w-md mx-auto mt-10 rounded-3xl bg-white/[0.03] backdrop-blur-xl border border-white/10 p-8 text-center shadow-[0_24px_80px_-20px_rgba(0,0,0,0.85)]">
-            <div className="w-12 h-12 rounded-2xl bg-indigo-500/15 border border-indigo-400/30 flex items-center justify-center text-cyan-300 mx-auto mb-4">
-              <ScanFace className="w-6 h-6" />
-            </div>
-            <h2 className="text-lg font-semibold text-zinc-100">No matching photos found</h2>
-            <p className="mt-2 text-sm text-zinc-400 leading-relaxed">
-              Try a clearer front-facing selfie in brighter lighting, or upload another portrait photo.
+          <div className="max-w-sm mx-auto mt-12 rounded-2xl bg-white/[0.03] border border-white/10 p-7 text-center">
+            <ScanFace className="w-7 h-7 text-zinc-400 mx-auto mb-3" />
+            <h2 className="text-base font-semibold text-zinc-100">No matching photos found</h2>
+            <p className="mt-1.5 text-sm text-zinc-400">
+              Try a clearer front-facing selfie or upload another photo.
             </p>
             <button
               type="button"
               onClick={onScanAgain}
-              className="mt-6 inline-flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-indigo-500 via-violet-500 to-cyan-500 px-5 py-3 text-sm font-semibold text-white shadow-[0_0_28px_-4px_rgba(99,102,241,0.65)] hover:brightness-110 transition cursor-pointer"
+              className="mt-5 inline-flex items-center justify-center gap-2 rounded-xl bg-white hover:bg-zinc-200 px-4 py-2.5 text-sm font-semibold text-zinc-950 transition cursor-pointer"
             >
               <ScanFace className="w-4 h-4" />
               <span>Try Another Scan</span>
@@ -424,26 +395,22 @@ export default function PhotoGallery({
           </div>
         ) : (
           <>
-            {/* Floating dark glass sort & selection bar */}
-            <div className="mb-4 sm:mb-5 flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-white/[0.03] backdrop-blur-xl border border-white/10 px-3 py-2">
-              <div className="flex items-center gap-1.5 flex-wrap">
-                <span className="inline-flex items-center gap-1.5 font-mono text-[11px] text-zinc-400 pr-1.5">
-                  <Clock className="w-3.5 h-3.5 text-cyan-400" />
-                  <span className="hidden sm:inline">Sort:</span>
-                </span>
+            {/* Minimal borderless sort bar */}
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1">
                 {[
-                  { key: 'oldest', label: 'Oldest First' },
-                  { key: 'newest', label: 'Newest First' },
-                  { key: 'best', label: 'Best Match' },
+                  { key: 'oldest', label: 'Oldest' },
+                  { key: 'newest', label: 'Newest' },
+                  { key: 'best', label: 'Best' },
                 ].map((opt) => (
                   <button
                     key={opt.key}
                     type="button"
                     onClick={() => setSortOrder(opt.key)}
-                    className={`rounded-xl px-2.5 py-1.5 text-[11px] sm:text-xs font-medium transition cursor-pointer ${
+                    className={`rounded-lg px-2.5 py-1.5 text-xs font-medium transition cursor-pointer ${
                       sortOrder === opt.key
-                        ? 'bg-indigo-500/25 text-white border border-indigo-400/40 shadow-[0_0_14px_-4px_rgba(99,102,241,0.5)]'
-                        : 'text-zinc-400 hover:text-zinc-200 hover:bg-white/[0.04] border border-transparent'
+                        ? 'bg-white/10 text-white'
+                        : 'text-zinc-400 hover:text-zinc-200 hover:bg-white/[0.04]'
                     }`}
                   >
                     {opt.label}
@@ -455,12 +422,12 @@ export default function PhotoGallery({
                 <button
                   type="button"
                   onClick={toggleSelectAll}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/10 px-2.5 py-1.5 text-xs font-medium text-zinc-200 transition cursor-pointer"
+                  className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium text-zinc-300 hover:text-white hover:bg-white/[0.05] transition cursor-pointer"
                 >
                   {allSelected ? (
-                    <CheckSquare className="w-3.5 h-3.5 text-cyan-400" />
+                    <CheckSquare className="w-3.5 h-3.5" />
                   ) : (
-                    <Square className="w-3.5 h-3.5 text-zinc-400" />
+                    <Square className="w-3.5 h-3.5" />
                   )}
                   <span>{allSelected ? 'Deselect All' : 'Select All'}</span>
                 </button>
@@ -488,10 +455,10 @@ export default function PhotoGallery({
                 <button
                   type="button"
                   onClick={() => setVisibleCount((prev) => prev + BATCH_SIZE)}
-                  className="inline-flex items-center gap-2 rounded-2xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/10 px-6 py-3 text-xs sm:text-sm font-medium text-zinc-100 transition cursor-pointer"
+                  className="inline-flex items-center gap-2 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/10 px-5 py-2.5 text-xs sm:text-sm font-medium text-zinc-200 transition cursor-pointer"
                 >
-                  <span>Load {Math.min(BATCH_SIZE, remaining)} More</span>
-                  <span className="font-mono text-xs text-cyan-300">({remaining} left)</span>
+                  <span>Load More</span>
+                  <span className="font-mono text-xs text-zinc-400">({remaining} left)</span>
                 </button>
               </div>
             )}
@@ -499,24 +466,15 @@ export default function PhotoGallery({
         )}
       </main>
 
-      {/* Floating Bottom Action Bar in Multi-Select Mode */}
+      {/* Bottom Action Bar in Multi-Select Mode */}
       {selectMode && sortedMatches.length > 0 && (
-        <div className="fixed bottom-0 inset-x-0 z-30 bg-[#09090B]/85 backdrop-blur-xl border-t border-white/10 px-3 pt-2.5 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6">
+        <div className="fixed bottom-0 inset-x-0 z-30 bg-[#09090B]/90 backdrop-blur-lg border-t border-white/10 px-3 pt-2.5 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6">
           <div className="max-w-6xl mx-auto flex items-center justify-between gap-3">
-            <div className="min-w-0">
-              <p className="font-mono text-xs sm:text-sm text-zinc-200 truncate">
-                {batchDownloading ? (
-                  <span className="text-cyan-300">
-                    Downloading {batchProgress.current} / {batchProgress.total}...
-                  </span>
-                ) : (
-                  <>
-                    <span className="text-cyan-300 font-semibold">{selectedIds.size}</span>{' '}
-                    {selectedIds.size === 1 ? 'photo' : 'photos'} selected
-                  </>
-                )}
-              </p>
-            </div>
+            <p className="font-mono text-xs sm:text-sm text-zinc-300 truncate">
+              {batchDownloading
+                ? `Downloading ${batchProgress.current} / ${batchProgress.total}...`
+                : `${selectedIds.size} selected`}
+            </p>
 
             <div className="flex items-center gap-2 shrink-0">
               {batchDownloading && (
@@ -526,7 +484,7 @@ export default function PhotoGallery({
                     batchCancelRef.current = true;
                     setBatchDownloading(false);
                   }}
-                  className="min-h-[42px] px-3.5 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 text-xs font-medium text-zinc-200 cursor-pointer"
+                  className="min-h-[40px] px-3 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 text-xs font-medium text-zinc-200 cursor-pointer"
                 >
                   Stop
                 </button>
@@ -536,7 +494,7 @@ export default function PhotoGallery({
                 type="button"
                 onClick={handleDownloadSelected}
                 disabled={selectedIds.size === 0 || batchDownloading}
-                className="min-h-[42px] px-4 sm:px-5 rounded-xl bg-gradient-to-r from-indigo-500 via-violet-500 to-cyan-500 text-xs sm:text-sm font-semibold text-white shadow-[0_0_24px_-4px_rgba(99,102,241,0.65)] hover:brightness-110 transition flex items-center gap-2 disabled:opacity-40 disabled:shadow-none disabled:cursor-not-allowed cursor-pointer"
+                className="min-h-[40px] px-4 rounded-xl bg-white hover:bg-zinc-200 text-xs sm:text-sm font-semibold text-zinc-950 transition flex items-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
               >
                 <Download className="w-4 h-4" />
                 <span>

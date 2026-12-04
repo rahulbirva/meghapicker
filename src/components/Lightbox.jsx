@@ -151,7 +151,6 @@ export default function Lightbox({ matches, currentIndex, onClose, onNavigate })
 
     if (g.lock !== 'x') return;
 
-    // Gentle resistance when pulling past the first/last photo
     const atBoundary = (!hasPrev && dx > 0) || (!hasNext && dx < 0);
     const visualDx = atBoundary ? dx * 0.25 : dx;
 
@@ -197,19 +196,16 @@ export default function Lightbox({ matches, currentIndex, onClose, onNavigate })
       role="dialog"
       aria-modal="true"
       aria-label={`Photo ${currentIndex + 1} of ${matches.length}`}
-      className="fixed inset-0 z-50 bg-[#09090B]/95 backdrop-blur-2xl flex flex-col select-none"
+      className="fixed inset-0 z-50 bg-[#09090B]/95 flex flex-col select-none"
     >
-      {/* Top Action Bar */}
-      <div className="flex items-center justify-between gap-2 px-3 pt-[max(0.75rem,env(safe-area-inset-top))] pb-3 sm:px-6 border-b border-white/10 bg-white/[0.03] backdrop-blur-xl">
+      {/* Minimal Top Bar */}
+      <div className="flex items-center justify-between gap-2 px-3 pt-[max(0.75rem,env(safe-area-inset-top))] pb-3 sm:px-6 border-b border-white/10 bg-[#09090B]/80 backdrop-blur-md">
         <div className="flex items-center gap-2.5 min-w-0">
-          <span className="font-mono text-xs sm:text-sm font-medium text-zinc-200 tracking-tight">
+          <span className="font-mono text-xs sm:text-sm font-medium text-zinc-200">
             {currentIndex + 1} / {matches.length}
           </span>
           {confidencePct !== null && (
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-white/[0.06] border border-white/10 px-2.5 py-0.5 font-mono text-[11px] text-cyan-300">
-              <span className="w-1.5 h-1.5 rounded-full bg-cyan-400" aria-hidden="true" />
-              {confidencePct}% match
-            </span>
+            <span className="font-mono text-xs text-zinc-400">{confidencePct}%</span>
           )}
         </div>
 
@@ -219,9 +215,9 @@ export default function Lightbox({ matches, currentIndex, onClose, onNavigate })
               type="button"
               onClick={handleShare}
               aria-label="Share photo"
-              className="min-h-[40px] min-w-[40px] sm:px-3.5 bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 rounded-full text-xs font-medium text-zinc-200 flex items-center justify-center gap-1.5 transition cursor-pointer"
+              className="min-h-[38px] min-w-[38px] sm:px-3 bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 rounded-full text-xs font-medium text-zinc-200 flex items-center justify-center gap-1.5 transition cursor-pointer"
             >
-              <Share2 className="w-4 h-4 text-cyan-400" />
+              <Share2 className="w-4 h-4" />
               <span className="hidden sm:inline">Share</span>
             </button>
           )}
@@ -230,18 +226,17 @@ export default function Lightbox({ matches, currentIndex, onClose, onNavigate })
             href={downloadUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className="min-h-[40px] px-3.5 sm:px-4 bg-gradient-to-r from-indigo-500 via-violet-500 to-cyan-500 hover:brightness-110 text-white rounded-full text-xs sm:text-sm font-semibold shadow-[0_0_24px_-6px_rgba(99,102,241,0.65)] flex items-center gap-1.5 transition"
+            className="min-h-[38px] px-3.5 bg-white hover:bg-zinc-200 text-zinc-950 rounded-full text-xs font-semibold flex items-center gap-1.5 transition"
           >
             <Download className="w-4 h-4" />
-            <span className="hidden xs:inline sm:inline">Download Original</span>
-            <span className="xs:hidden sm:hidden">Save</span>
+            <span>Download</span>
           </a>
 
           <button
             type="button"
             onClick={onClose}
             aria-label="Close photo viewer"
-            className="min-h-[40px] min-w-[40px] rounded-full bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 text-zinc-200 flex items-center justify-center transition cursor-pointer"
+            className="min-h-[38px] min-w-[38px] rounded-full bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 text-zinc-200 flex items-center justify-center transition cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -263,31 +258,28 @@ export default function Lightbox({ matches, currentIndex, onClose, onNavigate })
           }
         }}
       >
-        {/* Desktop Prev Button */}
         {hasPrev && (
           <button
             type="button"
             onClick={() => onNavigate(currentIndex - 1)}
             aria-label="Previous photo"
-            className="hidden sm:flex absolute left-4 z-20 w-11 h-11 rounded-full bg-white/[0.06] hover:bg-white/[0.14] backdrop-blur-xl border border-white/10 text-zinc-100 items-center justify-center transition cursor-pointer"
+            className="hidden sm:flex absolute left-4 z-20 w-10 h-10 rounded-full bg-white/[0.06] hover:bg-white/[0.14] border border-white/10 text-zinc-200 items-center justify-center transition cursor-pointer"
           >
-            <ChevronLeft className="w-6 h-6" />
+            <ChevronLeft className="w-5 h-5" />
           </button>
         )}
 
-        {/* Shimmer Skeleton while full preview loads */}
         {imgStatus === 'loading' && (
-          <div className="absolute inset-4 sm:inset-12 max-w-2xl max-h-[75vh] m-auto rounded-2xl skeleton-shimmer border border-white/10 flex flex-col items-center justify-center gap-2 pointer-events-none">
-            <span className="font-mono text-xs uppercase tracking-wider text-zinc-400">
-              Loading full preview...
-            </span>
-          </div>
+          <div
+            className="absolute inset-6 sm:inset-14 max-w-2xl max-h-[75vh] m-auto rounded-xl skeleton-shimmer pointer-events-none"
+            aria-hidden="true"
+          />
         )}
 
         {imgStatus === 'error' ? (
-          <div className="max-w-sm rounded-3xl bg-white/[0.04] backdrop-blur-xl border border-white/10 p-6 text-center text-zinc-100">
-            <ImageOff className="w-8 h-8 text-zinc-500 mx-auto mb-3" />
-            <p className="text-sm font-medium mb-4">Preview could not load in the viewer.</p>
+          <div className="max-w-sm rounded-2xl bg-white/[0.04] border border-white/10 p-6 text-center text-zinc-200">
+            <ImageOff className="w-7 h-7 text-zinc-500 mx-auto mb-3" />
+            <p className="text-sm mb-4">Preview unavailable.</p>
             <div className="flex flex-wrap items-center justify-center gap-2">
               <button
                 type="button"
@@ -295,16 +287,16 @@ export default function Lightbox({ matches, currentIndex, onClose, onNavigate })
                   setImgStatus('loading');
                   setRetrySeed((s) => s + 1);
                 }}
-                className="min-h-[40px] px-4 bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-zinc-100 rounded-full text-xs font-medium flex items-center gap-1.5 cursor-pointer"
+                className="min-h-[38px] px-3.5 bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-zinc-200 rounded-full text-xs font-medium flex items-center gap-1.5 cursor-pointer"
               >
-                <RefreshCw className="w-3.5 h-3.5 text-cyan-400" />
-                <span>Retry Preview</span>
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>Retry</span>
               </button>
               <a
                 href={driveViewUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="min-h-[40px] px-4 bg-indigo-500/20 hover:bg-indigo-500/30 border border-indigo-400/30 text-indigo-200 rounded-full text-xs font-medium flex items-center gap-1.5"
+                className="min-h-[38px] px-3.5 bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-zinc-200 rounded-full text-xs font-medium flex items-center gap-1.5"
               >
                 <ExternalLink className="w-3.5 h-3.5" />
                 <span>Open in Drive</span>
@@ -324,44 +316,41 @@ export default function Lightbox({ matches, currentIndex, onClose, onNavigate })
             style={{
               transform: dragX !== 0 ? `translate3d(${dragX}px, 0, 0)` : undefined,
             }}
-            className={`max-h-full max-w-full object-contain rounded-xl shadow-2xl select-none ${
+            className={`max-h-full max-w-full object-contain rounded-lg select-none ${
               isDragging ? '' : 'transition-[transform,opacity] duration-200 ease-out'
             } ${imgStatus === 'loaded' ? 'opacity-100' : 'opacity-0'}`}
           />
         )}
 
-        {/* Desktop Next Button */}
         {hasNext && (
           <button
             type="button"
             onClick={() => onNavigate(currentIndex + 1)}
             aria-label="Next photo"
-            className="hidden sm:flex absolute right-4 z-20 w-11 h-11 rounded-full bg-white/[0.06] hover:bg-white/[0.14] backdrop-blur-xl border border-white/10 text-zinc-100 items-center justify-center transition cursor-pointer"
+            className="hidden sm:flex absolute right-4 z-20 w-10 h-10 rounded-full bg-white/[0.06] hover:bg-white/[0.14] border border-white/10 text-zinc-200 items-center justify-center transition cursor-pointer"
           >
-            <ChevronRight className="w-6 h-6" />
+            <ChevronRight className="w-5 h-5" />
           </button>
         )}
       </div>
 
-      {/* Mobile Bottom Navigation Bar */}
-      <div className="sm:hidden flex items-center justify-between gap-3 px-4 pt-2 pb-[max(0.875rem,env(safe-area-inset-bottom))] border-t border-white/10 bg-white/[0.03] backdrop-blur-xl">
+      {/* Minimal Mobile Bottom Navigation */}
+      <div className="sm:hidden flex items-center justify-between gap-3 px-4 pt-2 pb-[max(0.875rem,env(safe-area-inset-bottom))] border-t border-white/10 bg-[#09090B]/85">
         <button
           type="button"
           disabled={!hasPrev}
           onClick={() => onNavigate(currentIndex - 1)}
-          className="min-h-[42px] px-4 rounded-full bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 text-xs font-medium text-zinc-200 flex items-center gap-1 disabled:opacity-35 cursor-pointer"
+          className="min-h-[40px] px-4 rounded-full bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 text-xs font-medium text-zinc-200 flex items-center gap-1 disabled:opacity-35 cursor-pointer"
         >
           <ChevronLeft className="w-4 h-4" />
           <span>Prev</span>
         </button>
 
-        <span className="font-mono text-[11px] text-zinc-400">Swipe to browse</span>
-
         <button
           type="button"
           disabled={!hasNext}
           onClick={() => onNavigate(currentIndex + 1)}
-          className="min-h-[42px] px-4 rounded-full bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 text-xs font-medium text-zinc-200 flex items-center gap-1 disabled:opacity-35 cursor-pointer"
+          className="min-h-[40px] px-4 rounded-full bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 text-xs font-medium text-zinc-200 flex items-center gap-1 disabled:opacity-35 cursor-pointer"
         >
           <span>Next</span>
           <ChevronRight className="w-4 h-4" />

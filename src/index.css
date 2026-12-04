@@ -27,7 +27,7 @@
 }
 
 .bg-dot-grid {
-  background-image: radial-gradient(rgba(255, 255, 255, 0.085) 1px, transparent 1px);
+  background-image: radial-gradient(rgba(255, 255, 255, 0.05) 1px, transparent 1px);
   background-size: 24px 24px;
 }
 
@@ -74,51 +74,9 @@
   animation: shimmer 1.6s linear infinite;
 }
 
-@keyframes borderFlow {
-  0% {
-    background-position: 0% 50%;
-  }
-  50% {
-    background-position: 100% 50%;
-  }
-  100% {
-    background-position: 0% 50%;
-  }
-}
-
-.spotlight-card {
-  position: relative;
-}
-
-.spotlight-card::before {
-  content: "";
-  position: absolute;
-  inset: -1px;
-  border-radius: inherit;
-  padding: 1px;
-  background: linear-gradient(120deg, #6366f1, #a855f7, #22d3ee, #6366f1);
-  background-size: 240% 240%;
-  opacity: 0;
-  transition: opacity 0.3s ease;
-  pointer-events: none;
-  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
-  -webkit-mask-composite: xor;
-  mask-composite: exclude;
-}
-
-.spotlight-card:hover::before,
-.spotlight-card:focus-within::before,
-.spotlight-card-active::before {
-  opacity: 0.9;
-  animation: borderFlow 3.5s ease infinite;
-}
-
 @media (prefers-reduced-motion: reduce) {
   .animate-laser-scan,
-  .skeleton-shimmer,
-  .spotlight-card:hover::before,
-  .spotlight-card:focus-within::before,
-  .spotlight-card-active::before {
+  .skeleton-shimmer {
     animation: none;
   }
 }
