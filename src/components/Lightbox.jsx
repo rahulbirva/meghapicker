@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ChevronLeft,
   ChevronRight,
@@ -8,7 +8,14 @@ import {
   RefreshCw,
   Share2,
   X,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
+
+const MIN_ZOOM = 1;
+const MAX_ZOOM = 4;
+const DOUBLE_TAP_ZOOM = 2.5;
+const DOUBLE_TAP_MS = 280;
 
 function getPreviewUrl(id, retrySeed = 0) {
   return `https://drive.google.com/thumbnail?id=${encodeURIComponent(id)}&sz=w2000${
@@ -16,31 +23,94 @@ function getPreviewUrl(id, retrySeed = 0) {
   }`;
 }
 
+function clamp(val, min, max) {
+  return Math.min(max, Math.max(min, val));
+}
+
 export default function Lightbox({ matches, currentIndex, onClose, onNavigate }) {
   const [retrySeed, setRetrySeed] = useState(0);
   const [imgStatus, setImgStatus] = useState('loading');
   const [dragX, setDragX] = useState(0);
+  const [zoom, setZoom] = useState(1);
+  const [pan, setPan] = useState({ x: 0, y: 0 });
   const [isDragging, setIsDragging] = useState(false);
 
   const stageRef = useRef(null);
   const imgRef = useRef(null);
   const gestureRef = useRef(null);
-  const wasSwipeRef = useRef(false);
+  const mousePanRef = useRef(null);
+  const lastTapRef = useRef(0);
+  const wasGestureRef = useRef(false);
 
   const current = matches[currentIndex];
   const hasPrev = currentIndex > 0;
   const hasNext = currentIndex < matches.length - 1;
   const previewUrl = current ? getPreviewUrl(current.id, retrySeed) : '';
 
-  const navRef = useRef({ currentIndex, hasPrev, hasNext, onNavigate });
-  navRef.current = { currentIndex, hasPrev, hasNext, onNavigate };
+  const clampPan = useCallback((nextX, nextY, nextZoom) => {
+    if (nextZoom <= 1) {
+      return { x: 0, y: 0 };
+    }
+    const imgEl = imgRef.current;
+    const stageEl = stageRef.current;
+    const baseW = imgEl?.offsetWidth || stageEl?.clientWidth || 360;
+    const baseH = imgEl?.offsetHeight || stageEl?.clientHeight || 480;
+    const maxX = Math.max(0, (baseW * (nextZoom - 1)) / 2 + 24);
+    const maxY = Math.max(0, (baseH * (nextZoom - 1)) / 2 + 24);
+    return {
+      x: clamp(nextX, -maxX, maxX),
+      y: clamp(nextY, -maxY, maxY),
+    };
+  }, []);
+
+  const applyZoom = useCallback(
+    (nextZoom) => {
+      const clamped = Number(clamp(nextZoom, MIN_ZOOM, MAX_ZOOM).toFixed(2));
+      setZoom(clamped);
+      setPan((prev) => clampPan(prev.x, prev.y, clamped));
+      setDragX(0);
+    },
+    [clampPan]
+  );
+
+  const resetZoom = useCallback(() => {
+    setZoom(1);
+    setPan({ x: 0, y: 0 });
+    setDragX(0);
+  }, []);
+
+  const stateRef = useRef({
+    currentIndex,
+    hasPrev,
+    hasNext,
+    onNavigate,
+    zoom,
+    pan,
+    clampPan,
+    applyZoom,
+    resetZoom,
+  });
+  stateRef.current = {
+    currentIndex,
+    hasPrev,
+    hasNext,
+    onNavigate,
+    zoom,
+    pan,
+    clampPan,
+    applyZoom,
+    resetZoom,
+  };
 
   useEffect(() => {
     setImgStatus('loading');
     setRetrySeed(0);
     setDragX(0);
+    setZoom(1);
+    setPan({ x: 0, y: 0 });
     setIsDragging(false);
     gestureRef.current = null;
+    mousePanRef.current = null;
   }, [currentIndex, current?.id]);
 
   // Immediately show already-preloaded / cached adjacent photos on swipe
@@ -51,27 +121,58 @@ export default function Lightbox({ matches, currentIndex, onClose, onNavigate })
     }
   }, [previewUrl]);
 
-  // Native non-passive touch listeners so mobile browsers never cancel horizontal swipes
+  // Native non-passive touch listeners for swipe (1x), pinch-zoom (2 fingers), pan (>1x), and double-tap zoom
   useEffect(() => {
     const stageEl = stageRef.current;
     if (!stageEl) return undefined;
 
+    function markGesture() {
+      wasGestureRef.current = true;
+      setTimeout(() => {
+        wasGestureRef.current = false;
+      }, 200);
+    }
+
     function onTouchStart(e) {
+      if (e.target instanceof Element && e.target.closest('button, a')) {
+        return;
+      }
+
+      if (e.touches.length === 2) {
+        const [t1, t2] = [e.touches[0], e.touches[1]];
+        const dist = Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
+        gestureRef.current = {
+          mode: 'pinch',
+          startDist: Math.max(1, dist),
+          startZoom: stateRef.current.zoom,
+          startMidX: (t1.clientX + t2.clientX) / 2,
+          startMidY: (t1.clientY + t2.clientY) / 2,
+          startPanX: stateRef.current.pan.x,
+          startPanY: stateRef.current.pan.y,
+        };
+        setDragX(0);
+        setIsDragging(true);
+        return;
+      }
+
       if (e.touches.length !== 1) {
         gestureRef.current = null;
         setDragX(0);
         setIsDragging(false);
         return;
       }
-      if (e.target instanceof Element && e.target.closest('button, a')) {
-        return;
-      }
+
       const t = e.touches[0];
+      const { zoom: curZoom, pan: curPan } = stateRef.current;
       gestureRef.current = {
+        mode: curZoom > 1 ? 'pan' : 'swipe',
         startX: t.clientX,
         startY: t.clientY,
+        startPanX: curPan.x,
+        startPanY: curPan.y,
         startTime: Date.now(),
         lastDx: 0,
+        moved: false,
         lock: null,
       };
     }
@@ -80,43 +181,110 @@ export default function Lightbox({ matches, currentIndex, onClose, onNavigate })
       const g = gestureRef.current;
       if (!g) return;
 
+      if (g.mode === 'pinch' && e.touches.length === 2) {
+        if (e.cancelable) e.preventDefault();
+        const [t1, t2] = [e.touches[0], e.touches[1]];
+        const dist = Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
+        const nextZoom = clamp(g.startZoom * (dist / g.startDist), MIN_ZOOM, MAX_ZOOM);
+        const midX = (t1.clientX + t2.clientX) / 2;
+        const midY = (t1.clientY + t2.clientY) / 2;
+        const nextPan = stateRef.current.clampPan(
+          g.startPanX + (midX - g.startMidX),
+          g.startPanY + (midY - g.startMidY),
+          nextZoom
+        );
+        setZoom(Number(nextZoom.toFixed(2)));
+        setPan(nextPan);
+        return;
+      }
+
       if (e.touches.length !== 1) {
-        gestureRef.current = null;
-        setDragX(0);
-        setIsDragging(false);
         return;
       }
 
       const t = e.touches[0];
       const dx = t.clientX - g.startX;
       const dy = t.clientY - g.startY;
-
-      if (!g.lock) {
-        if (Math.hypot(dx, dy) < 8) return;
-        g.lock = Math.abs(dx) >= Math.abs(dy) ? 'x' : 'y';
+      if (Math.hypot(dx, dy) >= 6) {
+        g.moved = true;
       }
 
-      if (g.lock !== 'x') return;
-
-      if (e.cancelable) {
-        e.preventDefault();
+      if (g.mode === 'pan') {
+        if (e.cancelable) e.preventDefault();
+        const { zoom: curZoom, clampPan: clampFn } = stateRef.current;
+        setIsDragging(true);
+        setPan(clampFn(g.startPanX + dx, g.startPanY + dy, curZoom));
+        return;
       }
 
-      const { hasPrev: canPrev, hasNext: canNext } = navRef.current;
-      const atBoundary = (!canPrev && dx > 0) || (!canNext && dx < 0);
-      g.lastDx = dx;
-      setIsDragging(true);
-      setDragX(atBoundary ? dx * 0.25 : dx);
+      if (g.mode === 'swipe') {
+        if (!g.lock) {
+          if (Math.hypot(dx, dy) < 8) return;
+          g.lock = Math.abs(dx) >= Math.abs(dy) ? 'x' : 'y';
+        }
+        if (g.lock !== 'x') return;
+
+        if (e.cancelable) {
+          e.preventDefault();
+        }
+
+        const { hasPrev: canPrev, hasNext: canNext } = stateRef.current;
+        const atBoundary = (!canPrev && dx > 0) || (!canNext && dx < 0);
+        g.lastDx = dx;
+        setIsDragging(true);
+        setDragX(atBoundary ? dx * 0.25 : dx);
+      }
     }
 
     function onTouchFinish(e) {
       const g = gestureRef.current;
+      if (e.touches.length > 0) {
+        // Still holding 1 finger after a pinch release
+        if (g?.mode === 'pinch') {
+          gestureRef.current = null;
+          setIsDragging(false);
+          markGesture();
+        }
+        return;
+      }
+
       gestureRef.current = null;
       setIsDragging(false);
       setDragX(0);
 
       if (!g) return;
 
+      if (g.mode === 'pinch') {
+        markGesture();
+        if (stateRef.current.zoom <= 1.05) {
+          stateRef.current.resetZoom();
+        }
+        return;
+      }
+
+      // Double-tap on photo toggles 1x <-> 2.5x zoom
+      if (!g.moved && e.type === 'touchend') {
+        const now = Date.now();
+        if (now - lastTapRef.current <= DOUBLE_TAP_MS) {
+          lastTapRef.current = 0;
+          markGesture();
+          if (stateRef.current.zoom > 1) {
+            stateRef.current.resetZoom();
+          } else {
+            stateRef.current.applyZoom(DOUBLE_TAP_ZOOM);
+          }
+          return;
+        }
+        lastTapRef.current = now;
+        return;
+      }
+
+      if (g.mode === 'pan') {
+        markGesture();
+        return;
+      }
+
+      // Swipe navigation at 1x zoom
       const t = e.changedTouches?.[0];
       const endDx = t ? t.clientX - g.startX : g.lastDx;
       const endDy = t ? t.clientY - g.startY : 0;
@@ -131,13 +299,9 @@ export default function Lightbox({ matches, currentIndex, onClose, onNavigate })
       const triggered = Math.abs(dx) > 40 || (Math.abs(dx) > 25 && velocity > 0.35);
       if (!triggered) return;
 
-      wasSwipeRef.current = true;
-      setTimeout(() => {
-        wasSwipeRef.current = false;
-      }, 180);
-
+      markGesture();
       const { currentIndex: idx, hasPrev: canPrev, hasNext: canNext, onNavigate: go } =
-        navRef.current;
+        stateRef.current;
       if (dx > 0 && canPrev) {
         go(idx - 1);
       } else if (dx < 0 && canNext) {
@@ -185,6 +349,12 @@ export default function Lightbox({ matches, currentIndex, onClose, onNavigate })
         onNavigate(currentIndex - 1);
       } else if (e.key === 'ArrowRight' && hasNext) {
         onNavigate(currentIndex + 1);
+      } else if (e.key === '+' || e.key === '=') {
+        applyZoom(stateRef.current.zoom + 0.5);
+      } else if (e.key === '-') {
+        applyZoom(stateRef.current.zoom - 0.5);
+      } else if (e.key === '0') {
+        resetZoom();
       }
     }
 
@@ -192,7 +362,7 @@ export default function Lightbox({ matches, currentIndex, onClose, onNavigate })
     return () => {
       window.removeEventListener('keydown', handleKeyDown);
     };
-  }, [currentIndex, hasNext, hasPrev, onClose, onNavigate]);
+  }, [applyZoom, currentIndex, hasNext, hasPrev, onClose, onNavigate, resetZoom]);
 
   if (!current) {
     return null;
@@ -219,6 +389,55 @@ export default function Lightbox({ matches, currentIndex, onClose, onNavigate })
     }
   }
 
+  function handleWheel(e) {
+    if (imgStatus !== 'loaded') return;
+    const delta = e.deltaY < 0 ? 0.35 : -0.35;
+    applyZoom(zoom + delta);
+  }
+
+  function handleMouseDown(e) {
+    if (zoom <= 1 || e.button !== 0) return;
+    if (e.target instanceof Element && e.target.closest('button, a')) return;
+    e.preventDefault();
+    mousePanRef.current = {
+      startX: e.clientX,
+      startY: e.clientY,
+      startPanX: pan.x,
+      startPanY: pan.y,
+      moved: false,
+    };
+    setIsDragging(true);
+  }
+
+  function handleMouseMove(e) {
+    const mp = mousePanRef.current;
+    if (!mp) return;
+    const dx = e.clientX - mp.startX;
+    const dy = e.clientY - mp.startY;
+    if (Math.hypot(dx, dy) > 4) mp.moved = true;
+    setPan(clampPan(mp.startPanX + dx, mp.startPanY + dy, zoom));
+  }
+
+  function handleMouseUp() {
+    const mp = mousePanRef.current;
+    if (!mp) return;
+    mousePanRef.current = null;
+    setIsDragging(false);
+    if (mp.moved) {
+      wasGestureRef.current = true;
+      setTimeout(() => {
+        wasGestureRef.current = false;
+      }, 150);
+    }
+  }
+
+  const translateX = zoom > 1 ? pan.x : dragX;
+  const translateY = zoom > 1 ? pan.y : 0;
+  const imgTransform =
+    translateX !== 0 || translateY !== 0 || zoom !== 1
+      ? `translate3d(${translateX}px, ${translateY}px, 0) scale(${zoom})`
+      : undefined;
+
   return (
     <div
       role="dialog"
@@ -228,19 +447,50 @@ export default function Lightbox({ matches, currentIndex, onClose, onNavigate })
     >
       {/* Top bar */}
       <div className="flex items-center justify-between gap-2 sm:gap-3 px-3 pt-[max(0.625rem,env(safe-area-inset-top))] pb-2.5 sm:px-4 sm:py-3 border-b border-[#F3D1D8] bg-white">
-        <div className="flex items-center gap-3 font-mono text-xs font-semibold shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-2.5 font-mono text-xs font-semibold shrink-0">
           <span className="text-[#2A0D13]">
             {currentIndex + 1} / {matches.length}
           </span>
+
+          {/* Zoom controls */}
+          <div className="inline-flex items-center rounded-full border border-[#F3D1D8] bg-[#FFF8F9] p-0.5">
+            <button
+              type="button"
+              onClick={() => applyZoom(zoom - 0.5)}
+              disabled={zoom <= MIN_ZOOM}
+              aria-label="Zoom out"
+              className="min-h-[34px] min-w-[34px] rounded-full text-[#C81E3A] hover:bg-[#FFE4E9] disabled:opacity-35 flex items-center justify-center cursor-pointer disabled:cursor-not-allowed"
+            >
+              <ZoomOut className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={resetZoom}
+              disabled={zoom <= MIN_ZOOM}
+              aria-label="Reset zoom"
+              className="px-1.5 text-[11px] font-mono text-[#2A0D13] disabled:text-[#784B54] cursor-pointer disabled:cursor-default"
+            >
+              {zoom.toFixed(zoom % 1 === 0 ? 0 : 1)}x
+            </button>
+            <button
+              type="button"
+              onClick={() => applyZoom(zoom + 0.5)}
+              disabled={zoom >= MAX_ZOOM}
+              aria-label="Zoom in"
+              className="min-h-[34px] min-w-[34px] rounded-full text-[#C81E3A] hover:bg-[#FFE4E9] disabled:opacity-35 flex items-center justify-center cursor-pointer disabled:cursor-not-allowed"
+            >
+              <ZoomIn className="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5 sm:gap-2">
           {canWebShare && (
             <button
               type="button"
               onClick={handleShare}
               aria-label="Share photo"
-              className="min-h-[44px] px-3 sm:px-3.5 bg-[#FFF3F5] hover:bg-[#FFE4E9] border border-[#F3D1D8] text-[#C81E3A] font-semibold text-xs rounded-full flex items-center gap-1.5 cursor-pointer"
+              className="min-h-[42px] px-2.5 sm:px-3.5 bg-[#FFF3F5] hover:bg-[#FFE4E9] border border-[#F3D1D8] text-[#C81E3A] font-semibold text-xs rounded-full flex items-center gap-1.5 cursor-pointer"
             >
               <Share2 className="w-4 h-4" />
               <span className="hidden sm:inline">Share</span>
@@ -252,10 +502,10 @@ export default function Lightbox({ matches, currentIndex, onClose, onNavigate })
             download
             referrerPolicy="no-referrer"
             aria-label="Download Original"
-            className="min-h-[44px] px-3.5 sm:px-4 bg-[#C81E3A] hover:bg-[#A6162F] text-white font-semibold text-xs rounded-full flex items-center gap-1.5 shadow-xs"
+            className="min-h-[42px] px-3 sm:px-4 bg-[#C81E3A] hover:bg-[#A6162F] text-white font-semibold text-xs rounded-full flex items-center gap-1.5 shadow-xs"
           >
             <Download className="w-4 h-4" />
-            <span className="sm:hidden">Download</span>
+            <span className="hidden xs:inline sm:hidden">Save</span>
             <span className="hidden sm:inline">Download Original</span>
           </a>
 
@@ -263,7 +513,7 @@ export default function Lightbox({ matches, currentIndex, onClose, onNavigate })
             type="button"
             onClick={onClose}
             aria-label="Close lightbox"
-            className="min-h-[44px] min-w-[44px] bg-[#FFF8F9] hover:bg-[#FFE4E9] border border-[#F3D1D8] text-[#2A0D13] rounded-full flex items-center justify-center cursor-pointer"
+            className="min-h-[42px] min-w-[42px] bg-[#FFF8F9] hover:bg-[#FFE4E9] border border-[#F3D1D8] text-[#2A0D13] rounded-full flex items-center justify-center cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
@@ -274,9 +524,14 @@ export default function Lightbox({ matches, currentIndex, onClose, onNavigate })
       <div
         ref={stageRef}
         style={{ touchAction: 'none' }}
+        onWheel={handleWheel}
+        onMouseDown={handleMouseDown}
+        onMouseMove={handleMouseMove}
+        onMouseUp={handleMouseUp}
+        onMouseLeave={handleMouseUp}
         className="relative flex-1 flex items-center justify-center p-2 sm:p-8 overflow-hidden"
         onClick={(e) => {
-          if (wasSwipeRef.current) return;
+          if (wasGestureRef.current) return;
           if (e.target === e.currentTarget) {
             onClose();
           }
@@ -328,17 +583,20 @@ export default function Lightbox({ matches, currentIndex, onClose, onNavigate })
             alt={`Matched event photo ${currentIndex + 1}`}
             referrerPolicy="no-referrer"
             draggable={false}
+            onDoubleClick={() => (zoom > 1 ? resetZoom() : applyZoom(DOUBLE_TAP_ZOOM))}
             onLoad={() => setImgStatus('loaded')}
             onError={() => setImgStatus('error')}
             style={{
-              transform: dragX !== 0 ? `translate3d(${dragX}px, 0, 0)` : undefined,
+              transform: imgTransform,
               touchAction: 'none',
               WebkitUserDrag: 'none',
               WebkitTouchCallout: 'none',
             }}
             className={`max-h-full max-w-full object-contain rounded-lg border border-white/15 bg-black/40 select-none ${
-              isDragging ? '' : 'transition-[transform,opacity] duration-200 ease-out'
-            } ${imgStatus === 'loaded' ? 'opacity-100' : 'opacity-0'}`}
+              zoom > 1 ? (isDragging ? 'cursor-grabbing' : 'cursor-grab') : 'cursor-zoom-in'
+            } ${isDragging ? '' : 'transition-[transform,opacity] duration-200 ease-out'} ${
+              imgStatus === 'loaded' ? 'opacity-100' : 'opacity-0'
+            }`}
           />
         )}
 
@@ -377,7 +635,9 @@ export default function Lightbox({ matches, currentIndex, onClose, onNavigate })
           <span>Prev</span>
         </button>
 
-        <span className="text-[11px] font-medium text-[#784B54]">Swipe photo</span>
+        <span className="text-[11px] font-medium text-[#784B54]">
+          {zoom > 1 ? 'Drag to pan • Double-tap to reset' : 'Swipe or pinch to zoom'}
+        </span>
 
         <button
           type="button"
